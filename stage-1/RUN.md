@@ -42,7 +42,10 @@ docker rm -f exp-s1-b-cand
 ## Storage and policy
 
 A synchronized append log records the original reset and each first keyed
-operation, including refusals and the policy in force. Replaying this ordered
+operation, including refusals and the policy in force. Successful plans
+include their selected upgrades. Restore checks the recorded day, slots,
+windows, versions, unique pairs and completeness without reevaluating the
+ranking. Older records without saved choices still use the original policy. Replaying this ordered
 history reconstructs exposures (including their close transitions), plans,
 token history and response bytes. Only the latest incomplete line can be
 discarded on startup. Replacements use a synced temporary file and rename.

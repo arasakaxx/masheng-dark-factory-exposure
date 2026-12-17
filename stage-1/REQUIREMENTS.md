@@ -1,7 +1,7 @@
 # Exposure Stage 1 verification ledger
 
 Run the commands in RUN.md on a disposable instance. Names below refer to
-`test_api.API.test_*` unless qualified. The policy checks use
+`test_api.API.test_*` unless qualified. Replay.test_saved_plan in test_policy checks restoration without invoking the planner and rejects inconsistent saved upgrades. The policy checks use
 `test_policy.Policy.test_index`. The quarter comparison uses the supplied
 Stage 1 simulator as an external black box, with audit after each play.
 
@@ -60,3 +60,23 @@ Stage 1 simulator as an external black box, with audit after each play.
 
 These samples measure performance on the same quarter per pair. They do
 not imply a guaranteed reduction for every possible input.
+
+## History and skew regression (R3, R4, R5, R32, R41)
+
+The Checker replay scenario builds up to day 179 with daily plans, 300
+deployments, seven-day availability and 600 advisories. The skewed case
+concentrates 3000 releases in one package with ten ranges per advisory.
+The wide case spreads releases over 100 packages. Measurements in seconds
+on a 2 vCPU, 3 GiB container include the full HTTP round trip.
+
+| Distribution | Slowest plan | Import | Restart to healthy |
+|---|---:|---:|---:|
+| Skewed, original 65888fb | 1.503 | 59.47 | 57.27 |
+| Skewed, saved plans | 0.362 | 0.77 | 0.94 |
+| Wide, saved plans | 0.054 | 1.23 | 1.06 |
+
+The release index shares each version's advisory mask and minimum future
+base risk across deployments. Only continuing exposures need individual
+overdue adjustments. Replay validates completeness using the intersection
+of all later advisory masks. A release or publication invalidates that
+package's cached eligibility.

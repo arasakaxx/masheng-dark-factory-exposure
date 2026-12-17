@@ -135,6 +135,7 @@ class Fleet:
         self.releases = {}
         self.ads = {}
         self.by_package = {}
+        self.replay_index = {}
         self.running = {d: {} for d in self.deps}
         self.open = {d: {} for d in self.deps}
         self.keys = {}
@@ -164,6 +165,7 @@ class Fleet:
             if b['version'] in vs:
                 return error('already_released')
             vs.add(b['version'])
+            self.replay_index.pop(b['package'], None)
             return 201, dict(release=b)
         if op == 'advisories':
             aid, p = b['advisory_id'], b['package']
@@ -173,6 +175,7 @@ class Fleet:
             del a['day']
             self.ads[aid] = a
             self.by_package.setdefault(p, {})[aid] = a
+            self.replay_index.pop(p, None)
             for d, packages in self.running.items():
                 if p in packages and affected(a, packages[p]):
                     self.open[d][aid] = day + deadline(a)
@@ -254,6 +257,32 @@ class Fleet:
                                       exploited_open=flagged, risk=risk)
         return self.summary_cache
 
+    def accept_saved_plan(self, body, upgrades):
+        day = body['day']
+        check(day >= self.day and day != self.planned)
+        check(len(items(upgrades)) <= body['slots'])
+        seen = set()
+        for upgrade in upgrades:
+            fields(upgrade, 'deployment_id package version')
+            d, p, v = upgrade['deployment_id'], upgrade['package'], upgrade['version']
+            check(day % 7 in self.deps[d]['windows'] and (d, p) not in seen)
+            check(v in self.releases[p] and version(v) > version(self.running[d][p]))
+            seen.add((d, p))
+        if len(seen) < body['slots']:
+            # A short plan must leave no eligible pair unpatched. This index
+            # depends only on publications, never on historical plan choices.
+            for d, packages in self.running.items():
+                if day % 7 not in self.deps[d]['windows']:
+                    continue
+                for p, current in packages.items():
+                    if p not in self.by_package or (d, p) in seen:
+                        continue
+                    if p not in self.replay_index:
+                        index = ReleaseIndex(self.releases[p], self.by_package[p])
+                        self.replay_index[p] = index.fixable()
+                    check(current not in self.replay_index[p])
+        self.planned = day
+
     def plan(self, day, slots, starting):
         if not slots:
             return []
@@ -291,6 +320,12 @@ class ReleaseIndex:
         self.versions = sorted(releases, key=version)
         self.numbers = list(map(version, self.versions))
         self.spans = {}
+        self.daily = {}
+        next_bit = 1
+        # Base cost excludes overdue penalties. A suffix minimum gives a
+        # shared lower bound on residual cost for every installed version.
+        delta = [0] * (len(releases)+1)
+        toggles = [0] * len(delta)
         for i, a in ads.items():
             intervals = []
             for r in a['ranges']:
@@ -305,6 +340,39 @@ class ReleaseIndex:
                     left, right = merged[-1][0], max(right, merged.pop()[1])
                 merged.append((left, right))
             self.spans[i] = merged
+            factor = 10000 if a['exploited_day'] is not None else 1000 + 9*a['likelihood']
+            self.daily[i] = a['severity'] * factor
+            bit = next_bit
+            next_bit <<= 1
+            for left, right in merged:
+                delta[left] += self.daily[i]
+                delta[right] -= self.daily[i]
+                toggles[left] ^= bit
+                toggles[right] ^= bit
+        self.base = []
+        self.mask = []
+        cost = mask = 0
+        for j in range(len(releases)):
+            cost += delta[j]
+            mask ^= toggles[j]
+            self.base.append(cost)
+            self.mask.append(mask)
+        self.best = [0] * len(releases)
+        best = len(releases)-1
+        for j in reversed(range(len(releases))):
+            if self.base[j] < self.base[best]:
+                best = j
+            self.best[j] = best
+
+    def fixable(self):
+        """Versions where some later release drops at least one advisory."""
+        common = -1
+        result = set()
+        for v, mask in zip(reversed(self.versions), reversed(self.mask)):
+            if mask & ~common:
+                result.add(v)
+            common &= mask
+        return result
 
     def choose(self, current, deadlines, day, gap, starting):
         first = bisect_right(self.numbers, version(current))
@@ -324,31 +392,34 @@ class ReleaseIndex:
                     return -priority(i)[0], i, self.versions[target]
             return None
 
-        # Difference arrays accumulate remaining cost and the number of
-        # continued exposures for every version in a single prefix pass.
-        costs = [0] * (n+1)
-        continued = [0] * (n+1)
-        before = 0
-        for i, a in self.ads.items():
-            late = max(0, min(gap, day + gap - deadlines.get(i, day + 7) - 1))
-            factor = 10000 if a['exploited_day'] is not None else 1000 + 9*a['likelihood']
-            cost = a['severity'] * factor * (gap + 4*late)
-            active = i in deadlines
-            if active:
-                before += cost
+        if not deadlines:
+            return None
+        active = self.mask[first-1]
+        target = self.best[first]
+        before = self.base[first-1] * gap
+        penalties = {}
+        for i, due in deadlines.items():
+            if due < day + gap - 1:
+                extra = 4 * self.daily[i] * min(gap, day + gap - due - 1)
+                before += extra
+                penalties[i] = extra
+        # If the cheapest newer version clears every current exposure,
+        # it attains the bound regardless of the deployment's deadlines.
+        if not self.mask[target] & active:
+            return before - self.base[target]*gap, '', self.versions[target]
+
+        # Only ongoing exposures can incur a penalty before the next window.
+        delta = [0] * (n+1)
+        for i, extra in penalties.items():
             for left, right in self.spans[i]:
-                costs[left] += cost
-                costs[right] -= cost
-                if active:
-                    continued[left] += 1
-                    continued[right] -= 1
+                delta[left] += extra
+                delta[right] -= extra
         best = None
-        remaining = count = 0
-        for j in range(n):
-            remaining += costs[j]
-            count += continued[j]
-            if j >= first and count < len(deadlines):
-                gain = before - remaining
+        penalty = sum(delta[:first])
+        for j in range(first, n):
+            penalty += delta[j]
+            if self.mask[j] & active != active:
+                gain = before - self.base[j]*gap - penalty
                 if best is None or gain >= best[0]:
                     best = gain, '', self.versions[j]
         return best

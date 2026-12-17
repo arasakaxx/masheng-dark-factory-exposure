@@ -55,8 +55,18 @@ def authorize(f, caller, op, ident, roles):
 
 
 def apply_event(f, event, op, ident):
-    caller, path, key, body, policy = event
-    status, result = response(f.transition(op, ident, body, policy))
+    caller, path, key, body, policy = event[:5]
+    if len(event) == 6:
+        check(op == 'plans')
+        f.accept_saved_plan(body, event[5])
+        reply = 201, dict(plan=dict(body, upgrades=event[5]))
+    else:
+        reply = f.transition(op, ident, body, policy)
+        if op == 'plans' and reply[0] == 201:
+            # Retain the chosen upgrades with the keyed request. Plans never
+            # change installed versions, so replay only needs the day marker.
+            event.append(reply[1]['plan']['upgrades'])
+    status, result = response(reply)
     if status < 300:
         if f.day != body['day'] or op in ('scans', 'changes', 'advisories', 'exploited'):
             f.summary_cache = None
@@ -78,8 +88,8 @@ def restore(data):
         if f is None:
             f = Fleet(event)
             continue
-        check(type(event) is list and len(event) == 5)
-        caller, path, key, body, policy = event
+        check(type(event) is list and len(event) in (5, 6))
+        caller, path, key, body, policy = event[:5]
         op, ident, roles = route('POST', string(path))
         check(op and not authorize(f, string(caller), op, ident, roles))
         check(len(string(key)) <= 200 and (caller, key) not in f.keys and type(policy) is bool)
@@ -177,8 +187,8 @@ class Journal:
                 return prior[2]
             return response(error('idempotency_key_reuse'))
         event = [caller, path, key, b, STARTING]
-        line = record(event)
         result = apply_event(f, event, op, ident)
+        line = record(event)
         if self.file.write(line) != len(line):
             os._exit(1)
         self.serial += 1

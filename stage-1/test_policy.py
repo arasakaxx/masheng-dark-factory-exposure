@@ -31,3 +31,27 @@ class Policy(unittest.TestCase):
                 expected = max(((cost(current)-cost(v),'',v) for _,_,v in options),
                                key=lambda x:(x[0],version(x[2])),default=None)
                 self.assertEqual(index.choose(current,due,10,gap,False),expected)
+
+
+class Replay(unittest.TestCase):
+    def test_saved_plan(self):
+        from unittest.mock import patch
+        from fleet import Fleet
+        from service import record, restore
+        from test_api import RESET, REL, ADV, SCAN, scan
+
+        events = [RESET, ['feed','/releases','one',REL,False],
+                  ['feed','/releases','two',dict(REL,version='2.0.0'),False],
+                  ['feed','/advisories','a',ADV,False],
+                  ['scanner',SCAN,'s',scan(0,'1.9.0'),False]]
+        prefix = b''.join(map(record, events))
+        plan = ['ops','/plans','p',dict(day=0,slots=2),False]
+        upgrade = dict(deployment_id='a', package='z', version='2.0.0')
+        legacy = restore(prefix+record(plan))
+        with patch.object(Fleet, 'plan', side_effect=AssertionError('recomputed')):
+            saved = restore(prefix+record(plan+[[upgrade]]))
+            self.assertEqual(saved.keys,legacy.keys)
+            self.assertEqual(saved.planned,0)
+            for bad in [[], [upgrade,upgrade], [dict(upgrade,version='1.9.0')]]:
+                with self.assertRaises(ValueError):
+                    restore(prefix+record(plan+[bad]))
