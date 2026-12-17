@@ -117,6 +117,46 @@ class Revisions(unittest.TestCase):
             self.assertEqual(row['fix_by'],6+delta)
             self.assertEqual(call('/summary')['risk'],20*s*(5 if day>6+delta else 1))
 
+    def test_refusal_order(self):
+        import http.client
+        import json
+        from test_api import PORT
+
+        seed(5)
+        call(SCAN,scan(5,'1.9.0'),'s')
+        cases = [('a','b'), ('o','missing')]
+        for role,d in cases:
+            call(ACCEPT,acceptance(4,9,d),role,expect='stale_time')
+            call(ACCEPT,acceptance(5,9,d),role,'','validation_failed')
+
+        def replay(role,d):
+            conn = http.client.HTTPConnection('127.0.0.1',PORT,timeout=1)
+            try:
+                conn.request('POST',ACCEPT,json.dumps(acceptance(5,9,d)),
+                             {'Authorization':'Bearer '+role,'Idempotency-Key':'refusal'})
+                response = conn.getresponse()
+                self.assertEqual(response.status,404)
+                return response.read()
+            finally:
+                conn.close()
+
+        expected = [replay(*case) for case in cases]
+        for role,d in cases:
+            call(ACCEPT,acceptance(5,9),role,'refusal','idempotency_key_reuse')
+        call(CHANGE,dict(day=6,criticality=3))
+        for step in ('live','restart','import'):
+            if step == 'restart':
+                if not os.getenv('KILL_TEST'):
+                    continue
+                restart()
+            if step == 'import':
+                call('/_test/import',call('/_test/export'),expect=204)
+            self.assertEqual([replay(*case) for case in cases],expected)
+            for role,d in cases:
+                call(ACCEPT,acceptance(5,9),role,'refusal','idempotency_key_reuse')
+                call(ACCEPT,acceptance(5,9,d),role,expect='stale_time')
+            self.assertIsNone(rows()[0]['accepted_until'])
+
     def test_risk(self):
         seed()
         call(SCAN,scan(0,'1.9.0'),'s')

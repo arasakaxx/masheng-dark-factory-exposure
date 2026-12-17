@@ -307,6 +307,8 @@ class Fleet(Timeline):
             return 200, dict(advisory=a)
         if op == 'acceptances':
             d,aid = b['deployment_id'],b['advisory_id']
+            if not self.visible(caller, d):
+                return error('not_found', 404)
             if aid not in self.open[d]:
                 return error('not_exposed')
             periods = self.accepted[d][aid]

@@ -348,7 +348,7 @@ schema 4 marker after schema 3. Kill tests use the Stage 4 container name.
 | S4-R23 | late checks day 6 received at 20 and exploitation since 24 learned at 30. Model repeats after restore. |
 | S4-R24 | volume pages the complete 180,000-row prior view and measures summary and memory. |
 | S4-R25 | risk covers teams, ops, scanner, feed and malformed intervals and IDs. |
-| S4-R26 | risk checks visibility before keyed processing, missing advisories, overlaps and byte-equivalent JSON results. |
+| S4-R26 | refusal_order checks keys and stale time before deployment visibility, matching freezes. It compares refusal bytes after import and, with KILL_TEST=1, restart. risk checks missing advisories and overlapping acceptances. |
 | S4-R27 | risk and model check inclusive expiry, maximum until and persistence across closures. |
 | S4-R28 | risk checks accepted exploited counts, zero weight and subsequent overdue multiplier. |
 | S4-R29 | risk leaves a slot empty when all fixes are accepted. Parallel reimports a same-day plan. |

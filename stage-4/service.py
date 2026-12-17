@@ -137,8 +137,6 @@ def restore(data, schema=1):
         validate(op, body, f.ads.get(ident))
         if era < 4:
             check(op not in ('amendments','withdrawal','acceptances') and 'since' not in body)
-        if op == 'acceptances':
-            check(f.visible(caller,body['deployment_id']))
         check(era >= 3 or "requires" not in body)
         if era == 1:
             check(op not in ('yanks','freezes') and original_shape(body) == body)
@@ -239,8 +237,6 @@ class Journal:
             return response(f.exposures(caller, q))
         b = json.loads(raw)
         validate(op, b, f.ads.get(ident))
-        if op == 'acceptances' and not f.visible(caller,b['deployment_id']):
-            return response(error('not_found',404))
         key = headers.get('Idempotency-Key', '')
         check(1 <= len(key) <= 200)
         prior = f.keys.get((caller, key))
