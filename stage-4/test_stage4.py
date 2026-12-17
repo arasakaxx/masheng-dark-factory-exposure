@@ -369,3 +369,36 @@ class Revisions(unittest.TestCase):
             restart()
         self.assertEqual(call('/summary'),before)
         self.assertEqual(call('/summary?as_of=178&known=178')['open_exposures'],180000)
+
+    def test_partial(self):
+        for name in ('libz','other'):
+            for v in ('1.0.0','1.1.0','1.2.0'):
+                call('/releases',dict(REL,package=name,version=v),'f',expect=201)
+            call('/advisories',dict(ADV,package=name,advisory_id=name,
+                 ranges=[dict(introduced=None,fixed='1.1.0')]),'f',expect=201)
+        old = [pkg(n,'1.0.0','plain') for n in ('libz','other')]
+        call(SCAN,dict(day=0,packages=old),'s')
+        call('/deployments/b/scans',dict(day=0,packages=old[:1]),'s')
+        self.assertEqual(len(call('/plans',dict(day=0,slots=3),expect=201)['plan']['upgrades']),3)
+        old[0]['version'] = '1.1.0'
+        call(SCAN,dict(day=2,packages=old),'s')
+        call(ACCEPT,acceptance(2,5,'b','libz'),expect=201)
+        moves = call('/plans',dict(day=3,slots=3),expect=201)['plan']['upgrades']
+        self.assertEqual([u['package'] for u in moves],['other'])
+        call('/advisories/libz/amendments',dict(day=3,ranges=[dict(introduced=None,fixed='1.2.0')]),'f')
+        self.assertEqual([r['opened_day'] for r in rows()],[3,0,0])
+        call('/_test/import',call('/_test/export'),expect=204)
+        self.assertEqual([r['opened_day'] for r in rows()],[3,0,0])
+
+    def test_scan_order(self):
+        seed()
+        call('/releases',dict(REL,version='1.0.0',day=14),'f',expect=201)
+        call(SCAN,scan(0,'1.0.0'),'s')
+        call(SCAN,scan(0,'1.9.0'),'s')
+        call(SCAN,scan(0,None),'s')
+        self.assertFalse(rows())
+        call(SCAN,scan(0,'1.0.0'),'s')
+        self.assertEqual(rows()[0]['version'],'1.0.0')
+        call('/_test/import',call('/_test/export'),expect=204)
+        self.assertFalse(rows('?as_of=0&known=13'))
+        self.assertEqual(rows('?as_of=0&known=14'),rows('?as_of=0'))

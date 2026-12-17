@@ -171,6 +171,7 @@ def restart():
             print('restart',round(time.monotonic()-start,3))
             return
         except OSError:
+            local.conn.close()
             time.sleep(.05)
     raise AssertionError('health timeout')
 
