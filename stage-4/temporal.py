@@ -22,7 +22,7 @@ class Timeline:
         self.history[d][day] = (self.deps[d].copy(), self.running[d], self.via[d], self.open[d])
 
     def writable(self, d, day):
-        if self.days[d][-1] != day:
+        if day not in self.history[d] or self.history[d][day][3] is not self.open[d]:
             self.open[d] = self.open[d].copy()
             self.remember(d, day)
         return self.open[d]

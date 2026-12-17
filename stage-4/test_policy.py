@@ -131,14 +131,14 @@ class Simultaneous(unittest.TestCase):
 
 class Boundaries(unittest.TestCase):
     def test_nested_upgrade(self):
-        from service import record, unpack, document, BOUNDARY, CURRENT, encode
+        from service import record, unpack, document, BOUNDARY, CURRENT, REVISIONS, encode
         from test_api import RESET, REL
         events = [RESET,['feed','/releases','a',REL,False]]
         data = b''.join(map(record,events))
         old = dict(document(data),schema=1)
         migrated,log = unpack(old)
         self.assertEqual(migrated.keys['feed','a'][2],(201,encode(dict(release=REL))))
-        self.assertEqual(log,data+record(BOUNDARY)+record(CURRENT))
+        self.assertEqual(log,data+record(BOUNDARY)+record(CURRENT)+record(REVISIONS))
         body = dict(REL,day=8,version='2.0.0',ecosystem='wren')
         data += record(BOUNDARY)+record(['feed','/releases','b',body,False])
         upgraded,log = unpack(dict(document(data),schema=2))

@@ -153,7 +153,7 @@ class Stage3(unittest.TestCase):
         self.assertTrue(all(c==200 for i,(c,t) in enumerate(result) if i%5>=3))
         print('50 mixed slowest',max(t for c,t in result))
 
-    @unittest.skipUnless(os.getenv('KILL_TEST'),'requires exp-s3-b-cand')
+    @unittest.skipUnless(os.getenv('KILL_TEST'),'requires exp-s4-b-cand')
     def test_recovery(self):
         packages,_,_ = graph()
         ops = []

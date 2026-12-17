@@ -260,7 +260,7 @@ class API(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv('KILL_TEST'), 'opt-in destructive container test')
     def test_kill(self):
-        name = 'exp-s3-b-cand'
+        name = 'exp-s4-b-cand'
         ack = []
         def writer():
             for day in range(1,10000):
