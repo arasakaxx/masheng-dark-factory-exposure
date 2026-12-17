@@ -1,4 +1,4 @@
-# Exposure Stage 2
+# Exposure Stage 3
 
 Run this command from this directory with Docker installed.
 
@@ -49,16 +49,16 @@ For the kill test, free port 18080 first. The following commands start and
 remove the exact disposable container the test kills and restarts.
 
 ```sh
-docker run -d --name exp-s2-b-cand --cpus 2 --memory 3g -e PORT=8080 -p 127.0.0.1:18080:8080 exposure
+docker run -d --name exp-s3-b-cand --cpus 2 --memory 3g -e PORT=8080 -p 127.0.0.1:18080:8080 exposure
 curl --retry 6 --retry-all-errors --retry-connrefused http://127.0.0.1:18080/health
 KILL_TEST=1 python3 -B -m unittest -v test_api.API.test_kill test_stage2.Protocol.test_restart
-docker rm -f exp-s2-b-cand
+docker rm -f exp-s3-b-cand
 ```
 
 For browser checks use a host Python with Playwright and its Chromium
 installed. Run `python3 -B test_dashboard.py`. The test resets the service.
-For migration checks start the previous image on port 18082 and the
-disposable candidate as exp-s2-b-cand on 18080 as above. Run
+For migration checks start the Stage 1 image on port 18082 and the
+disposable candidate as exp-s3-b-cand on 18080 as above. Run
 `UPGRADE_TEST=1 python3 -B -m unittest -v test_stage2.Upgrade` with
 httpx installed. This resets both services and kills and restarts the candidate.
 Run the protocol checks on the baseline with
@@ -91,3 +91,44 @@ remaining capacity for required fixes even when the estimated gain is low.
 The starting policy walks the complete daily weight order and searches
 for the oldest eligible fix, restricting choices to selected shared targets
 once the slot budget runs out.
+
+## Stage 3
+
+Schema 3 appends a second boundary. Import from either previous service
+sets the earliest readable day to the day at that boundary. This survives
+another export and restore. Native histories start at day zero. Historical
+reads use the last deployment snapshot on or before the requested day.
+Snapshots share immutable scan data, graph roots and unchanged deadline
+maps. A new day copies a deployment's deadline map on the first mutation.
+Advisory exploit dates are compared to the requested day.
+
+For releases with dependencies, the default mode estimates benefit for each
+compatible target using the same risk model above, divided by the number of
+moves in a feasible bundle. The scoring pass considers up to three paid
+slots per bundle, following the size of the example in the specification.
+It ranks shared targets by combined benefit and
+checks compatibility again against committed choices. A final exhaustive
+pass uses the entire remaining slot budget, including larger bundles. With no requirements, the earlier
+algorithm remains applicable.
+
+Starting mode walks exposures in descending weight order with deployment
+and advisory ids as ascending tie breaks. It repeats whole single-upgrade
+walks until stuck, adds a minimum-size bundle for the first fixable exposure
+and restarts. Equal-size bundles use the first encountered solution, trying
+oldest target first and then the most constrained required package first
+(ties follow insertion order from the release requirements and scan).
+Supporting versions are tried oldest first.
+
+Run the Stage 3 tests on the disposable candidate.
+
+```sh
+python3 -B -m unittest -v test_stage3
+KILL_TEST=1 LOAD_TEST=1 python3 -B -m unittest -v test_stage3.Stage3.test_recovery test_stage3.Stage3.test_history_volume
+MIGRATE_TEST=1 python3 -B -m unittest -v test_stage3.Stage3.test_migration
+TEST_PORT=18081 python3 -B -m unittest -v test_stage3
+```
+
+The kill and volume command uses the named candidate from the kill test
+above. The migration command requires httpx and a disposable Stage 2
+service on port 18082. The older UPGRADE_TEST command uses Stage 1 on that
+port. Stop the baseline while running either migration.

@@ -1,4 +1,4 @@
-# Exposure Stage 2 verification ledger
+# Exposure Stage 3 verification ledger
 
 Run the commands in RUN.md on a disposable instance. Names below refer to
 `test_api.API.test_*` unless qualified. Replay.test_saved_plan in test_policy checks restoration without invoking the planner and rejects inconsistent saved upgrades. The policy checks use
@@ -104,7 +104,7 @@ applies with the following changes and interpretations.
 | S2-R46 | Protocol.test_restart and test_concurrency exercise kill during writes and 50 synchronized requests |
 | S2-R47 | Build from RUN.md, inspect git status, frozen diff, tracked modes and find stage-2 -name .git |
 
-## Measurements
+## Archived Stage 2 measurements
 
 Paired world_2 quarters on the same inputs, with world.audit after each
 play. Starting and default used separate 2 vCPU, 3 GiB containers.
@@ -133,3 +133,118 @@ On world_1 seed 101 both frozen Stage 1 and Stage 2 default policies
 passed audit at loss 43,847,805 (peaks 0.0149 s and 0.0182 s). On
 seed 11 the Stage 1 export after 30 steps continued in Stage 2 after
 replay_last, passed audit and finished at loss 47,424,472 (peak 0.088 s).
+
+## Stage 3 verification
+
+Unless qualified, tests below are methods of test_stage3.Stage3. Each HTTP
+call checks status and elapsed time. Historical measurements in the preceding
+section describe the frozen predecessor.
+
+| ID | Contract and evidence |
+|---|---|
+| S3-R1 | test_api, test_policy, test_stage2, test_dashboard and the shipped checks cover inherited behavior. Resource tests below use two CPUs and 3 GiB. |
+| S3-R2 | The route table and dashboard are unchanged. test_dashboard checks same-origin traffic and the inherited controls. |
+| S3-R3 | test_validation exercises malformed lists, null, exact fields, range order, names, duplicates, limit and key reuse after validation errors. Explicit null and nested ecosystem are invalid. |
+| S3-R4 | test_validation and test_bundle publish before dependencies exist, distinguish idempotency from release identity and exercise all four ecosystems. |
+| S3-R5 | release helper compares exact ordered requirements, with original spelling and no nested ecosystem. test_validation checks the default empty array. |
+| S3-R6 | test_bundle uses scan build metadata, inclusive lower bounds and exclusive upper bounds. test_via exercises absent packages. |
+| S3-R7 | test_via includes out-of-range and missing edges. |
+| S3-R8 | test_bundle and test_past check ordered shared roots and team-visible historical rows. |
+| S3-R9 | test_via covers isolated nodes, chains, diamonds, cycles with and without a root and yanked versions. Graph traversal runs once per accepted scan. |
+| S3-R10 | test_policy.Simultaneous.test_enumeration compares final touched edges to independent full assignment enumeration for four packages with three versions each. |
+| S3-R11 | test_bundle requires both clients and library to move simultaneously. |
+| S3-R12 | test_bundle checks insufficient, exact and shared capacity. test_long_bundle forces six simultaneous upgrades and rejects a target with a missing dependency. test_enumeration rules out smaller solutions. |
+| S3-R13 | test_enumeration checks 4,000 target searches. test_history_volume checks scale. See completeness argument below. |
+| S3-R14 | test_bundle repeats the three-move libz example across all four orders, including Heron pre/post and Crane tilde/revision. |
+| S3-R15 | test_bundle checks zero slots, free shared moves and import. test_recovery checks plan replay. |
+| S3-R16 | test_past checks ASCII digits, current bounds and hidden deployments. test_api.API.test_access checks earlier validation stages. |
+| S3-R17 | test_past checks current-day equality, same-day replacement and older stable views. |
+| S3-R18 | test_past checks reopen, close on opening day, exploitation, historical via and filters. test_history_volume follows 360 pages. |
+| S3-R19 | test_past checks exact historical risk before and after changes, exploitation and deadlines. |
+| S3-R20 | test_past checks original windows, visibility and never-scanned state. test_recovery checks last scan day. |
+| S3-R21 | test_history_volume checks historical reads at scale. test_past and test_recovery check reconstruction. test_concurrent checks concurrent reads. |
+| S3-R22 | test_past compares all three current endpoints with explicit current day. |
+| S3-R23 | test_migration and the Stage 2 quarter continuation check imported state. test_stage2.Upgrade covers direct Stage 1 imports. |
+| S3-R24 | test_migration compares eight raw response pairs before and after restart and reimport, including refusal, plan, yank and freeze. |
+| S3-R25 | test_migration checks H−1 and H on all endpoints, same-day changes, restoration and removal by native import. Direct Stage 1 imports use the same floor. |
+| S3-R26 | test_past, test_bundle and test_api transfer checks exercise schema 3, corruption and replacement. |
+| S3-R27 | test_bundle runs against both modes. test_policy checks oldest eligible fixes. RUN.md records deterministic tie breaks. |
+| S3-R28 | Quarterly comparisons below exercise benefit ranking and exact fallback. test_enumeration checks the search against brute force. |
+| S3-R29 | External black-box quarters below use play followed by audit. |
+| S3-R30 | test_recovery, test_concurrent and test_stage2.Protocol.test_restart exercise kill and replay, same keys, duplicate releases, same-day plans and mixed reads. |
+| S3-R31 | All earlier suites are retained. API.test_kill now expects requires=[] on new releases. No prior exposure equality assertion needed changing. Kill helpers target the Stage 3 container name. |
+| S3-R32 | RUN.md and Dockerfile provide standalone startup. Check frozen diffs, regular files, clean tree and isolated harness before handoff. |
+
+### Why the search is complete
+
+For each eligible deployment, try each remaining package and newer unyanked
+target closing at least one currently open advisory. Keep earlier plan
+assignments fixed. If a moved package requires an absent package, that
+branch fails. If the current version of a required package is incompatible,
+that package must move. If a current parent rejects a moved target, that
+parent must move. Intersect all mandatory ranges and enumerate all newer,
+unyanked choices of one forced package. Recheck edges to previously fixed
+moves, ignoring old edges whose source has moved. Each recursive call fixes
+one more package. Every feasible extension has a branch and the search has
+no node cap. Supporting versions with identical constraints and required
+package sets have identical effects on feasibility. Try the oldest such
+version for each distinct slot cost. The preliminary ranking considers up
+to three paid slots per bundle, matching the specification example. This
+limit never applies to the completeness pass. A negative result remains valid after later additions because
+their union with a new witness would have been a feasible extension earlier.
+The baseline minimizes added moves, while the default can take the first
+witness. Slot charges exclude existing non-plain groups.
+
+## Stage 3 measurements
+
+Run two fresh instances as in RUN.md. From the challenge's test directory,
+use the supplied black-box client, once on each port per row. The maximum
+row uses the standard profile with size from largest. The service receives
+only HTTP requests. Seeds select samples and do not enter the policy.
+
+```python
+import world_3 as w
+for seed, profile in [(101, 'standard'), (202, 'standard'), (303, 'standard'),
+                      (404, 'shared'), (505, 'staggered'), (606, 'standard')]:
+    size = w.largest(profile) if seed == 606 else {}
+    for port in [18081, 18080]:
+        client = w.Http(f'http://127.0.0.1:{port}')
+        run = w.World(w.make_quarter(seed, profile=profile, **size), client, 3)
+        run.play()
+        w.audit(run)
+        print(seed, port, run.result.loss, client.slowest)
+        client.close()
+```
+
+| Seed | Profile | Starting loss | Default loss | Reduction | Starting peak (s) | Default peak (s) |
+|---|---|---:|---:|---:|---:|---:|
+| 101 | standard | 216365506 | 94665813 | 56.2% | 0.1731 | 0.4382 |
+| 202 | standard | 232641654 | 105251877 | 54.8% | 0.1777 | 0.2063 |
+| 303 | standard | 154480194 | 79438311 | 48.6% | 0.2235 | 0.2224 |
+| 404 | shared | 447286986 | 134037196 | 70.0% | 0.4889 | 0.2251 |
+| 505 | staggered | 253859861 | 50610115 | 80.1% | 0.1360 | 0.1905 |
+| 606 | standard maximum | 1068255233 | 489489409 | 54.2% | 0.4648 | 0.4787 |
+
+All twelve runs passed audit. In the first paired run of the final code,
+the shared candidate reported a 2.0352 s peak despite passing audit.
+The table reports the solo rerun after stopping the other container.
+HTTP timing hooks on that rerun identified /plans as the slowest request.
+The loss was identical. The original latency outlier remains unexplained.
+These sample timings do not establish an absolute worst-case bound.
+
+At 300 deployments with 30 packages each, 3,000 releases with ten
+requirements each, 600 advisories and 180 days, test_history_volume
+measured a 0.1453 s plan, 0.0401 s historical summary, 0.0009 s historical
+deployment and 0.0096 s slowest page over 360 pages of 500 exposures.
+Export took 0.0374 s, import 0.5834 s and restart 0.879 s.
+The 50-request mixed test peaked at 0.0467 s. A separate interruption
+recovered 422 acknowledged requests and their historical views after
+0.363 s. Chromium recorded 36 same-origin requests and no external requests.
+
+A repeat volume run reached 115,998,720 bytes of cgroup peak memory.
+Both previous-service byte replay suites passed separately using port
+18082, including restart and reimport. The Stage 2 seed 11 quarter switched
+services after 30 steps, replayed the last operation and passed audit at
+loss 18,397,688 and peak 0.080 s. Frozen Stage 2 and Stage 3 both passed
+world_1 and world_2 audit on seed 101 with identical losses of 43,847,805
+and 26,421,096 respectively. Stage 3 peaks were 0.1075 and 0.0859 s.
