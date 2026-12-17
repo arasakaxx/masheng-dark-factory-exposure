@@ -21,6 +21,12 @@ class Policy(unittest.TestCase):
                        for v in newer if not affected(ads[k],v)]
             expected = min(options,key=lambda x:(-x[0],x[1],version(x[2])),default=None)
             self.assertEqual(version(current) in index.fixable(), expected is not None)
+            ranked = sorted(due, key=lambda k:(-weight(ads[k],due[k],10),k))
+            fixes = [(k,index.oldest_fix(k,index.positions[version(current)],index.allowed))
+                     for k in ranked]
+            first = next(((weight(ads[k],due[k],10),k,index.versions[j])
+                          for k,j in fixes if j is not None),None)
+            self.assertEqual(first,expected)
             for gap in range(1,8):
                 def cost(v):
                     return sum(a['severity']*(10000 if a['exploited_day'] is not None

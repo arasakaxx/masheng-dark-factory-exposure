@@ -1,6 +1,6 @@
 """Deterministic transitions. The HTTP layer serializes calls to Fleet."""
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from versions import version, ECOSYSTEMS
 
 ID = re.compile(r'[A-Za-z0-9_.:-]{1,64}')
@@ -378,17 +378,17 @@ class Fleet:
                 idx = indices[p]
                 options = idx.allowed if slots else chosen.get(p, ())
                 first = idx.positions[version(self.running[d][p], p[0])]
-                for j in options:
-                    if j > first and not idx.mask[j] & idx.bits[aid]:
-                        result.append(upgrade(d,p,j))
-                        used.add((d,p))
-                        if p[0]=='plain':
-                            slots -= 1
-                        elif j not in chosen.setdefault(p, []):
-                            chosen[p].append(j)
-                            chosen[p].sort()
-                            slots -= 1
-                        break
+                j = idx.oldest_fix(aid, first, options)
+                if j is None:
+                    continue
+                result.append(upgrade(d,p,j))
+                used.add((d,p))
+                if p[0]=='plain':
+                    slots -= 1
+                elif j not in chosen.setdefault(p, []):
+                    chosen[p].append(j)
+                    chosen[p].sort()
+                    slots -= 1
             return result
 
         # Rank shared targets by combined positive savings. Defer costly
@@ -425,7 +425,6 @@ class ReleaseIndex:
     """Merge each advisory's ranges in release-index space once per plan."""
     def __init__(self, releases, ads, p=('plain',''), yanked=()):
         eco = self.eco = p[0]
-        self.bits = {}
         self.ads = ads
         self.versions = sorted(releases, key=lambda v: version(v,eco))
         self.numbers = [version(v,eco) for v in self.versions]
@@ -453,7 +452,7 @@ class ReleaseIndex:
             self.spans[i] = merged
             factor = 10000 if a['exploited_day'] is not None else 1000 + 9*a['likelihood']
             self.daily[i] = a['severity'] * factor
-            bit = self.bits[i] = next_bit
+            bit = next_bit
             next_bit <<= 1
             for left, right in merged:
                 delta[left] += self.daily[i]
@@ -471,6 +470,16 @@ class ReleaseIndex:
         # The newest allowed release with a given affected set dominates
         # older ones for this decision, including for shared slots.
         self.targets = sorted({self.mask[j]: j for j in self.allowed}.values())
+
+    def oldest_fix(self, aid, current, options):
+        """Skip entire affected intervals, even when releases are yanked."""
+        i = bisect_right(options, current)
+        for left, right in self.spans[aid]:
+            if i == len(options) or options[i] < left:
+                break
+            if options[i] < right:
+                i = bisect_left(options, right, i)
+        return options[i] if i < len(options) else None
 
     def fixable(self):
         common = -1

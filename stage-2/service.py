@@ -119,7 +119,7 @@ def restore(data, schema=1):
         check(type(event) is list and len(event) in (5, 6))
         caller, path, key, body, policy = event[:5]
         op, ident, roles = route('POST', string(path))
-        check(op and not authorize(f, string(caller), op, ident, roles))
+        check(op and string(caller) in f.tokens and not authorize(f, caller, op, ident, roles))
         check(len(string(key)) <= 200 and (caller, key) not in f.keys and type(policy) is bool)
         validate(op, body)
         if legacy:
