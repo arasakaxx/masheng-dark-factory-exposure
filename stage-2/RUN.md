@@ -6,8 +6,24 @@ Run this command from this directory with Docker installed.
 docker build -t exposure . && docker run --name exposure -d -e PORT=8080 -p 127.0.0.1:18080:8080 exposure
 ```
 
-Check readiness with `curl http://127.0.0.1:18080/health`. Open http://127.0.0.1:18080/dashboard in the browser. Initialize with
-`POST /_test/reset`. State is in /app/events on the container writable
+Check readiness with `curl http://127.0.0.1:18080/health`. Once healthy,
+initialize a disposable instance with the following example. **Reset
+replaces all existing state.** The tokens below are local test values.
+
+```sh
+curl -sS -o /dev/null -w 'reset=%{http_code}\n' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "teams": [{"team_id":"t1","token":"team-x"}],
+    "deployments": [{"deployment_id":"d1","team_id":"t1","criticality":3,"windows":[0,3]}],
+    "feed_token":"feed-x","scanner_token":"scan-x","ops_token":"ops-x"
+  }' http://127.0.0.1:18080/_test/reset
+```
+
+Expect `reset=204`. Open http://127.0.0.1:18080/dashboard, enter `ops-x`
+and select **Open fleet**. The new fleet starts on day 0 with no exposures.
+
+State is in /app/events on the container writable
 layer. Use `docker restart exposure` to retain it. Removing the container
 discards it. The service uses only the Python standard library. No runtime
 network access beyond inbound HTTP is required.
