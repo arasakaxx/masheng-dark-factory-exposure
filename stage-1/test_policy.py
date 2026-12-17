@@ -1,0 +1,33 @@
+"""Compare the release index to direct evaluation of every newer version."""
+import unittest
+from fleet import ReleaseIndex, affected, version, weight
+
+
+class Policy(unittest.TestCase):
+    def test_index(self):
+        vs = ['1.'+str(i)+'.0' for i in range(12)]
+        ads = {}
+        for i in range(12):
+            ads[str(i)] = dict(severity=10*i%101, likelihood=83*i,
+                               exploited_day=0 if i%3 == 0 else None,
+                               ranges=[dict(introduced=vs[i],fixed=None),
+                                       dict(introduced=None,fixed=vs[i//2]),
+                                       dict(introduced=vs[1],fixed=vs[4])])
+        index = ReleaseIndex(vs, ads)
+        for current in vs:
+            due = {k: 5+int(k) for k,a in ads.items() if affected(a,current)}
+            newer = [v for v in vs if version(v)>version(current)]
+            options = [(weight(ads[k],due[k],10),k,v) for k in due
+                       for v in newer if not affected(ads[k],v)]
+            expected = min(options,key=lambda x:(-x[0],x[1],version(x[2])),default=None)
+            self.assertEqual(index.choose(current,due,10,7,True),expected)
+            for gap in range(1,8):
+                def cost(v):
+                    return sum(a['severity']*(10000 if a['exploited_day'] is not None
+                                              else 1000+9*a['likelihood'])*
+                               (5 if day>due.get(k,17) else 1)
+                               for k,a in ads.items() if affected(a,v)
+                               for day in range(10,10+gap))
+                expected = max(((cost(current)-cost(v),'',v) for _,_,v in options),
+                               key=lambda x:(x[0],version(x[2])),default=None)
+                self.assertEqual(index.choose(current,due,10,gap,False),expected)
