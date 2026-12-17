@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+from pathlib import Path
 import threading
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +11,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 from fleet import Fleet, check, error, fields, string, validate
 
+DASHBOARD = Path(__file__).with_name('dashboard.html').read_bytes()
 ROUTES = [
     ('POST', r'/yanks', 'yanks', ('feed',)),
     ('POST', r'/freezes', 'freezes', ('ops', 'team')),
@@ -269,7 +271,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             status, body = response(error('validation_failed', 422))
         else:
-            if self.command == 'GET' and url.path == '/health':
+            if self.command == 'GET' and url.path == '/dashboard':
+                status, body = 200, DASHBOARD
+            elif self.command == 'GET' and url.path == '/health':
                 status, body = 200, b'{"status":"ok"}'
             else:
                 try:
@@ -278,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
                     # A failed disk operation makes in-memory state unsafe.
                     os._exit(1)
         self.send_response_only(status)
-        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Type', 'text/html; charset=utf-8' if body is DASHBOARD else 'application/json')
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         self.wfile.write(body)
