@@ -95,6 +95,24 @@ class Stage3(unittest.TestCase):
             call('/_test/import',doc,expect=204)
             self.assertEqual(call('/exposures')['exposures'][0]['via'],['api','worker'])
 
+    def test_long_bundle(self):
+        # A large cycle requires a simultaneous move beyond the scoring pass.
+        names = 'abcdef'
+        current = []
+        for p,q in zip(names,names[1:]+names[:1]):
+            current.append(pkg(p))
+            release(pkg(p),[req(q,hi='2.0.0')])
+            release(pkg(p,'2.0.0'),[req(q,'2.0.0')])
+        release(pkg('x'),[req('absent')])
+        release(pkg('a','3.0.0'),[req('absent')])
+        call('/advisories',dict(ADV,ecosystem='wren',package='a'),'f',expect=201)
+        call(SCAN,dict(day=0,packages=current+[pkg('x')]),'s')
+        for day,slots,count in [(0,5,0),(3,7,6)]:
+            result = call('/plans',dict(day=day,slots=slots),expect=201)['plan']['upgrades']
+            self.assertEqual(len(result),count)
+            self.assertTrue(all(r['version']=='2.0.0' for r in result))
+        call('/_test/import',call('/_test/export'),expect=204)
+
     def test_past(self):
         packages,_,_ = graph()
         call(CHANGE,dict(day=1,criticality=5,windows=[1]),'o')

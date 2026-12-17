@@ -7,8 +7,39 @@ def holds(value, lo, hi):
     return value is not None and (lo is None or lo <= value) and (hi is None or value < hi)
 
 
+class Compatibility:
+    """One bit per version. A pair is excluded if either direction rejects it."""
+    def __init__(self,fleet):
+        from bisect import bisect_left
+        self.values = {p:sorted(vs) for p,vs in fleet.releases.items()}
+        self.bits = {(p,v):1<<j for p,vs in self.values.items() for j,v in enumerate(vs)}
+        self.limits = {key:{} for key in self.bits}
+        for (p,k),edges in fleet.requires.items():
+            for q,lo,hi in edges:
+                if q not in self.values:
+                    continue
+                vs = self.values[q]
+                first = bisect_left(vs,lo) if lo is not None else 0
+                last = bisect_left(vs,hi) if hi is not None else len(vs)
+                allowed = (1<<last)-(1<<first) if last>=first else 0
+                forward = self.limits[p,k]
+                forward[q] = forward.get(q,-1) & allowed
+                for v in vs[:first]+vs[last:]:
+                    reverse = self.limits[q,v]
+                    reverse[p] = reverse.get(p,-1) & ~self.bits[p,k]
+
+
+        # Versions imposing the same constraints are interchangeable as
+        # supporting moves at equal cost. Keep the oldest in each branch.
+        signatures = {}
+        self.classes = {}
+        for pair,limits in self.limits.items():
+            sig = frozenset(limits.items()), frozenset(q for q,_,_ in fleet.requires.get(pair, ()))
+            self.classes[pair] = signatures.setdefault(sig,len(signatures))
+
+
 class Deployment:
-    def __init__(self, fleet, running):
+    def __init__(self, fleet, running, table=None):
         self.current = {p: version(v,p[0]) for p,v in running.items()}
         self.edges = fleet.requires
         self.parents = defaultdict(list)
@@ -19,27 +50,10 @@ class Deployment:
             self.options[p] = [k for k in sorted(fleet.releases[p])
                                if k > v and (p,k) not in fleet.yanked]
         self.cache = {}
-        self.constraints = {}
-
-    def restrictions(self, p, k):
-        """For each neighbour, encode whether it can stay and which moves fit."""
-        key = p,k
-        if key not in self.constraints:
-            allowed = {}
-            for q,lo,hi in self.edges.get(key, ()):
-                if q not in self.current:
-                    self.constraints[key] = None
-                    return None
-                allowed[q] = {v for v in self.options[q] if holds(v,lo,hi)}
-                if holds(self.current[q],lo,hi):
-                    allowed[q].add(self.current[q])
-            for h,lo,hi in self.parents.get(p, ()):
-                if not holds(k,lo,hi):
-                    if h not in allowed:
-                        allowed[h] = set(self.options[h])
-                    allowed[h].discard(self.current[h])
-            self.constraints[key] = allowed
-        return self.constraints[key]
+        self.table = table or Compatibility(fleet)
+        self.domains = {p:self.table.bits[p,v] | sum(self.table.bits[p,k] for k in self.options[p])
+                        for p,v in self.current.items()}
+        self.installed = {p:self.table.bits[p,v] for p,v in self.current.items()}
 
     def conflict(self, moves):
         # For a touched edge at least one endpoint is already fixed. If
@@ -69,52 +83,69 @@ class Deployment:
                frozenset(shared) if room < len(self.current) else None, single, minimum)
         if key in self.cache:
             return self.cache[key]
-        moves = fixed.copy()
+        table = self.table
+        domains = self.domains.copy()
+        for src,val in fixed.items():
+            domains[src] = table.bits[src,val]
+        for src,val in fixed.items():
+            for dest,mask in table.limits[src,val].items():
+                if dest in domains:
+                    domains[dest] &= mask
+        moves = {}
         best = None
+        free = defaultdict(int)
+        if room < len(domains):
+            for pair in shared:
+                free[pair[0]] |= table.bits[pair]
 
-        def visit(q,k,left,required):
+        def visit(q,k,left,required,options):
             nonlocal best
             left -= cost(q,k)
-            if left < 0 or (best and len(moves)+1 >= len(best)):
+            bit = table.bits[q,k]
+            if left < 0 or not options[q] & bit or (best and len(moves)+1 >= len(best)):
                 return
-            restrictions = self.restrictions(q,k)
-            if restrictions is None:
+            if any(dest not in options
+                                              for dest,_,_ in self.edges.get((q,k), ())):
                 return
+            # Both directions of each edge constrain even optional moves.
+            # An installed version falling out of its domain forces a move.
+            choices = options.copy()
+            choices[q] = bit
             pending = required.copy()
-            for dep,domain in restrictions.items():
-                if dep in moves:
-                    if moves[dep] not in domain and any(
-                            dest == dep and not holds(moves[dep],lo,hi)
-                            for dest,lo,hi in self.edges.get((q,k), ())):
-                        return
-                elif self.current[dep] not in domain:
+            for dep,mask in table.limits[q,k].items():
+                if dep not in choices:
+                    continue
+                choices[dep] &= mask
+                if not choices[dep]:
+                    return
+                if dep not in fixed and dep not in moves and not choices[dep] & self.installed[dep]:
                     if single:
                         return
-                    if dep in pending:
-                        domain = domain & pending[dep]
-                    if not domain:
-                        return
-                    pending[dep] = domain
-            # A moved original parent must obey its new edges, not the
-            # discarded ones. Check only actual edges into this new target.
-            for src,val in moves.items():
-                for dest,lo,hi in self.edges.get((src,val), ()):
-                    if dest == q and not holds(k,lo,hi):
-                        return
+                    pending[dep] = choices[dep]
             moves[q] = k
             if not pending:
                 best = moves.copy()
             elif (not best or len(moves)+len(pending)<len(best)) and (
-                    len(pending)<=left or shared):
-                dep = min(pending,key=lambda x:len(pending[x]))
-                for v in sorted(pending.pop(dep)):
-                    visit(dep,v,left,pending)
+                    len(pending)<=left or sum(not (domain & free[r])
+                                              for r,domain in pending.items())<=left):
+                dep = min(pending,key=lambda x:pending[x].bit_count())
+                domain = pending.pop(dep)
+                tried = set()
+                while domain:
+                    bit = domain & -domain
+                    domain -= bit
+                    v = table.values[dep][bit.bit_length()-1]
+                    signature = table.classes[dep,v], cost(dep,v)
+                    if signature in tried:
+                        continue
+                    tried.add(signature)
+                    visit(dep,v,left,pending,choices)
                     if best and (not minimum or len(best)==len(moves)+len(pending)+1):
                         break
             del moves[q]
 
-        visit(p,target,room,{})
-        result = {q:v for q,v in best.items() if q not in fixed} if best else None
+        visit(p,target,room,{},domains)
+        result = best
         self.cache[key] = result
         return result
 
@@ -130,12 +161,13 @@ class Planner:
         self.deployments = {}
         self.index = {}
         states = {}
+        table = Compatibility(fleet)
         for d,running in fleet.running.items():
             if not running or not fleet.available(d,day):
                 continue
             key = frozenset(running.items())
             if key not in states:
-                states[key] = Deployment(fleet,running)
+                states[key] = Deployment(fleet,running,table)
             self.deployments[d] = states[key]
 
     def commit(self,d,moves):
@@ -243,7 +275,9 @@ class Planner:
                 if gain <= 0:
                     continue
                 k = idx.numbers[j]
-                moves = self.search(d,p,k)
+                # Price compact bundles up to the three-package pattern
+                # in the spec. The completeness pass has the full budget.
+                moves = self.deployments[d].solve({},p,k,min(3,self.room),set(),minimum=False)
                 if moves:
                     score = gain*self.f.deps[d]['criticality']/len(moves)
                     bundles[p,j,d if p[0]=='plain' else ''].append((score,d))
@@ -252,7 +286,8 @@ class Planner:
             p,j,_ = group
             k = self.index[p].numbers[j]
             for _,d in bundles[group]:
-                moves = self.search(d,p,k)
+                moves = self.deployments[d].solve(self.fixed[d],p,k,min(3,self.room),
+                                                   self.shared,minimum=False)
                 if moves:
                     self.commit(d,moves)
         if self.room:
