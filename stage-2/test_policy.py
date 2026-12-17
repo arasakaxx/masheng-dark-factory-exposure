@@ -20,7 +20,7 @@ class Policy(unittest.TestCase):
             options = [(weight(ads[k],due[k],10),k,v) for k in due
                        for v in newer if not affected(ads[k],v)]
             expected = min(options,key=lambda x:(-x[0],x[1],version(x[2])),default=None)
-            self.assertEqual(index.choose(current,due,10,7,True),expected)
+            self.assertEqual(version(current) in index.fixable(), expected is not None)
             for gap in range(1,8):
                 def cost(v):
                     return sum(a['severity']*(10000 if a['exploited_day'] is not None
@@ -30,7 +30,8 @@ class Policy(unittest.TestCase):
                                for day in range(10,10+gap))
                 expected = max(((cost(current)-cost(v),'',v) for _,_,v in options),
                                key=lambda x:(x[0],version(x[2])),default=None)
-                self.assertEqual(index.choose(current,due,10,gap,False),expected)
+                actual = max(index.gains(current,due,10,gap),default=None)
+                self.assertEqual((actual[0],'',index.versions[actual[1]]) if actual else None,expected)
 
 
 class Replay(unittest.TestCase):

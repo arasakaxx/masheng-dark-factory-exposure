@@ -11,6 +11,8 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from fleet import Fleet, check, error, fields, string, validate
 
 ROUTES = [
+    ('POST', r'/yanks', 'yanks', ('feed',)),
+    ('POST', r'/freezes', 'freezes', ('ops', 'team')),
     ('POST', r'/releases', 'releases', ('feed',)),
     ('POST', r'/advisories', 'advisories', ('feed',)),
     ('POST', r'/advisories/([^/]+)/exploited', 'exploited', ('feed',)),
@@ -54,18 +56,33 @@ def authorize(f, caller, op, ident, roles):
         return error('not_found', 404)
 
 
-def apply_event(f, event, op, ident):
+def original_shape(value):
+    if isinstance(value, list):
+        return [original_shape(x) for x in value]
+    if isinstance(value, dict):
+        return {k: original_shape(v) for k,v in value.items() if k != 'ecosystem'}
+    return value
+
+
+def apply_event(f, event, op, ident, legacy=False):
     caller, path, key, body, policy = event[:5]
     if len(event) == 6:
         check(op == 'plans')
-        f.accept_saved_plan(body, event[5])
+        upgrades = event[5]
+        if legacy:
+            for u in upgrades:
+                fields(u, 'deployment_id package version')
+            upgrades = [dict(u, ecosystem='plain') for u in upgrades]
+        f.accept_saved_plan(body, upgrades)
         reply = 201, dict(plan=dict(body, upgrades=event[5]))
     else:
-        reply = f.transition(op, ident, body, policy)
+        reply = f.transition(op, ident, body, policy, caller)
         if op == 'plans' and reply[0] == 201:
             # Retain the chosen upgrades with the keyed request. Plans never
             # change installed versions, so replay only needs the day marker.
             event.append(reply[1]['plan']['upgrades'])
+    if legacy:
+        reply = reply[0], original_shape(reply[1])
     status, result = response(reply)
     if status < 300:
         if f.day != body['day'] or op in ('scans', 'changes', 'advisories', 'exploited'):
@@ -80,7 +97,12 @@ def record(event):
     return hashlib.sha256(data).hexdigest().encode() + b' ' + data + b'\n'
 
 
-def restore(data):
+# One boundary record separates historical wire responses from new ones.
+BOUNDARY = {'schema': 2}
+
+
+def restore(data, schema=1):
+    legacy = True
     f = None
     for line in data.splitlines(keepends=True):
         event = json.loads(line[65:])
@@ -88,32 +110,41 @@ def restore(data):
         if f is None:
             f = Fleet(event)
             continue
+        if event == BOUNDARY:
+            check(legacy and schema == 2 and line == record(BOUNDARY))
+            legacy = False
+            continue
         check(type(event) is list and len(event) in (5, 6))
         caller, path, key, body, policy = event[:5]
         op, ident, roles = route('POST', string(path))
         check(op and not authorize(f, string(caller), op, ident, roles))
         check(len(string(key)) <= 200 and (caller, key) not in f.keys and type(policy) is bool)
         validate(op, body)
-        apply_event(f, event, op, ident)
-    check(f is not None)
+        if legacy:
+            check(op not in ('yanks','freezes') and original_shape(body) == body)
+        apply_event(f, event, op, ident, legacy)
+    check(f is not None and legacy == (schema == 1))
     return f
 
 
 def document(data):
     payload = base64.b64encode(zlib.compress(data, 1)).decode()
-    return dict(format='exposure', schema=1, payload=payload,
+    return dict(format='exposure', schema=2, payload=payload,
                 digest=hashlib.sha256(payload.encode()).hexdigest())
 
 
 def unpack(obj):
     fields(obj, 'format schema payload digest')
-    check(obj['format'] == 'exposure' and type(obj['schema']) is int and obj['schema'] == 1)
+    check(obj['format'] == 'exposure' and type(obj['schema']) is int and obj['schema'] in (1,2))
     payload = string(obj['payload'])
     check(hashlib.sha256(payload.encode()).hexdigest() == obj['digest'])
     decoder = zlib.decompressobj()
     data = decoder.decompress(base64.b64decode(payload, validate=True), 512 << 20)
     check(decoder.eof and not decoder.unused_data)
-    return restore(data), data
+    fleet = restore(data, obj['schema'])
+    if obj['schema'] == 1:
+        data += record(BOUNDARY)
+    return fleet, data
 
 
 class Journal:
@@ -128,7 +159,7 @@ class Journal:
         data = self.file.read()
         end = data.rfind(b'\n') + 1
         self.file.truncate(end)
-        self.fleet = restore(data[:end]) if end else None
+        self.fleet = restore(data[:end], 2) if end else None
 
     def replace(self, fleet, data):
         with open('new', 'wb') as out:
@@ -153,7 +184,7 @@ class Journal:
         path = unquote(url.path)
         if method == 'POST' and path == '/_test/reset':
             b = json.loads(raw)
-            return self.replace(Fleet(b), record(b))
+            return self.replace(Fleet(b), record(b)+record(BOUNDARY))
         if method == 'POST' and path == '/_test/import':
             return self.replace(*unpack(json.loads(raw)))
         if method == 'GET' and path == '/_test/export' and f:

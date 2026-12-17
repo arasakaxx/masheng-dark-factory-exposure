@@ -159,7 +159,7 @@ class API(unittest.TestCase):
         self.assertEqual(call('/exposures?after=a/A')['exposures'][0]['opened_day'], 2)
         self.assertFalse(call('/exposures',token='b')['exposures'])
         plan = call('/plans', dict(day=9,slots=4),expect=201)['plan']
-        self.assertEqual(plan['upgrades'], [dict(deployment_id='a',package='z',version='2.0.0')])
+        self.assertEqual(plan['upgrades'], [dict(deployment_id='a',ecosystem='plain',package='z',version='2.0.0')])
         self.assertEqual(call('/summary'),dict(day=9,open_exposures=2,overdue=1,exploited_open=1,risk=22500))
         call(SCAN, scan(10,None),'s')
         self.assertFalse(call('/exposures')['exposures'])
@@ -174,7 +174,7 @@ class API(unittest.TestCase):
         state = call('/_test/export')
         p = call('/plans',dict(day=7,slots=1),expect=201)
         reset()
-        for bad in [RESET, dict(state,schema=2),dict(state,digest='')]:
+        for bad in [RESET, dict(state,schema=1),dict(state,digest='')]:
             call('/_test/import',bad,expect='validation_failed')
         self.assertEqual(call('/summary')['open_exposures'],0)
         call('/_test/import',dict(reversed(list(state.items()))),expect=204)
@@ -260,7 +260,7 @@ class API(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv('KILL_TEST'), 'opt-in destructive container test')
     def test_kill(self):
-        name = 'exp-s1-b-cand'
+        name = 'exp-s2-b-cand'
         ack = []
         def writer():
             for day in range(1,10000):
@@ -292,7 +292,7 @@ class API(unittest.TestCase):
         self.assertTrue(ack)
         self.assertGreaterEqual(call('/summary')['day'],ack[-1]['day'])
         for b in ack:
-            self.assertEqual(call('/releases',b,'f',str(b['day']),201),dict(release=b))
+            self.assertEqual(call('/releases',b,'f',str(b['day']),201),dict(release=dict(b,ecosystem='plain')))
         call(SCAN,scan(call('/summary')['day'],ack[0]['version']),'s')
 
 
