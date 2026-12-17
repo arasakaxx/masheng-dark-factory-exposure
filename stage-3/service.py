@@ -66,12 +66,12 @@ def original_shape(value):
     return value
 
 
-def apply_event(f, event, op, ident, legacy=False):
+def apply_event(f, event, op, ident, era=3):
     caller, path, key, body, policy = event[:5]
     if len(event) == 6:
         check(op == 'plans')
         upgrades = event[5]
-        if legacy:
+        if era == 1:
             for u in upgrades:
                 fields(u, 'deployment_id package version')
             upgrades = [dict(u, ecosystem='plain') for u in upgrades]
@@ -83,7 +83,9 @@ def apply_event(f, event, op, ident, legacy=False):
             # Retain the chosen upgrades with the keyed request. Plans never
             # change installed versions, so replay only needs the day marker.
             event.append(reply[1]['plan']['upgrades'])
-    if legacy:
+    if era < 3 and op == "releases" and reply[0] == 201:
+        del reply[1]["release"]["requires"]
+    if era == 1:
         reply = reply[0], original_shape(reply[1])
     status, result = response(reply)
     if status < 300:
@@ -99,12 +101,13 @@ def record(event):
     return hashlib.sha256(data).hexdigest().encode() + b' ' + data + b'\n'
 
 
-# One boundary record separates historical wire responses from new ones.
+# The day at the schema 3 boundary is also the oldest readable day.
 BOUNDARY = {'schema': 2}
+CURRENT = {'schema': 3}
 
 
 def restore(data, schema=1):
-    legacy = True
+    era = 1
     f = None
     for line in data.splitlines(keepends=True):
         event = json.loads(line[65:])
@@ -112,9 +115,11 @@ def restore(data, schema=1):
         if f is None:
             f = Fleet(event)
             continue
-        if event == BOUNDARY:
-            check(legacy and schema == 2 and line == record(BOUNDARY))
-            legacy = False
+        if event in (BOUNDARY, CURRENT):
+            era += 1
+            check(era <= schema and line == record({'schema': era}))
+            if era == 3:
+                f.floor = f.day
             continue
         check(type(event) is list and len(event) in (5, 6))
         caller, path, key, body, policy = event[:5]
@@ -122,22 +127,23 @@ def restore(data, schema=1):
         check(op and string(caller) in f.tokens and not authorize(f, caller, op, ident, roles))
         check(len(string(key)) <= 200 and (caller, key) not in f.keys and type(policy) is bool)
         validate(op, body)
-        if legacy:
+        check(era == 3 or "requires" not in body)
+        if era == 1:
             check(op not in ('yanks','freezes') and original_shape(body) == body)
-        apply_event(f, event, op, ident, legacy)
-    check(f is not None and legacy == (schema == 1))
+        apply_event(f, event, op, ident, era)
+    check(f is not None and era == schema)
     return f
 
 
 def document(data):
     payload = base64.b64encode(zlib.compress(data, 1)).decode()
-    return dict(format='exposure', schema=2, payload=payload,
+    return dict(format='exposure', schema=3, payload=payload,
                 digest=hashlib.sha256(payload.encode()).hexdigest())
 
 
 def unpack(obj):
     fields(obj, 'format schema payload digest')
-    check(obj['format'] == 'exposure' and type(obj['schema']) is int and obj['schema'] in (1,2))
+    check(obj['format'] == 'exposure' and type(obj['schema']) is int and obj['schema'] in (1,2,3))
     payload = string(obj['payload'])
     check(hashlib.sha256(payload.encode()).hexdigest() == obj['digest'])
     decoder = zlib.decompressobj()
@@ -146,6 +152,9 @@ def unpack(obj):
     fleet = restore(data, obj['schema'])
     if obj['schema'] == 1:
         data += record(BOUNDARY)
+    if obj["schema"] < 3:
+        fleet.floor = fleet.day
+        data += record(CURRENT)
     return fleet, data
 
 
@@ -161,7 +170,7 @@ class Journal:
         data = self.file.read()
         end = data.rfind(b'\n') + 1
         self.file.truncate(end)
-        self.fleet = restore(data[:end], 2) if end else None
+        self.fleet = restore(data[:end], 3) if end else None
 
     def replace(self, fleet, data):
         with open('new', 'wb') as out:
@@ -186,7 +195,7 @@ class Journal:
         path = unquote(url.path)
         if method == 'POST' and path == '/_test/reset':
             b = json.loads(raw)
-            return self.replace(Fleet(b), record(b)+record(BOUNDARY))
+            return self.replace(Fleet(b), record(b)+record(BOUNDARY)+record(CURRENT))
         if method == 'POST' and path == '/_test/import':
             return self.replace(*unpack(json.loads(raw)))
         if method == 'GET' and path == '/_test/export' and f:
@@ -203,13 +212,14 @@ class Journal:
         if refusal:
             return response(refusal)
         if method == 'GET':
+            q = dict(parse_qsl(url.query, keep_blank_values=True))
             if op == 'deployment':
-                return response((200, dict(deployment=f.deps[ident])))
+                return response((200, dict(deployment=f.at(ident, f.as_of(q))[0])))
             if op == 'advisory':
                 return response((200, dict(advisory=f.ads[ident])))
             if op == 'summary':
-                return response((200, f.summary()))
-            return response(f.exposures(caller, dict(parse_qsl(url.query, keep_blank_values=True))))
+                return response((200, f.summary(f.as_of(q))))
+            return response(f.exposures(caller, q))
         b = json.loads(raw)
         validate(op, b)
         key = headers.get('Idempotency-Key', '')

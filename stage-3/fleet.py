@@ -52,6 +52,21 @@ def settings(b):
         check(w and len({integer(x, 0, 6) for x in w}) == len(w))
 
 
+def bounds(r, eco):
+    fields(r, 'introduced fixed')
+    lo, hi = r['introduced'], r['fixed']
+    if lo is not None:
+        version(lo, eco)
+    if hi is not None:
+        version(hi, eco)
+        check(lo is None or version(lo, eco) < version(hi, eco))
+    return version(lo, eco) if lo else None, version(hi, eco) if hi else None
+
+
+def exploited(a, day):
+    return a['exploited_day'] is not None and a['exploited_day'] <= day
+
+
 def validate(op, b):
     check(type(b) is dict)
     integer(b['day'])
@@ -83,13 +98,18 @@ def validate(op, b):
         integer(b['likelihood'], 0, 1000)
         check(1 <= len(items(b['ranges'])) <= 10)
         for r in b['ranges']:
-            fields(r, 'introduced fixed')
-            lo, hi = r['introduced'], r['fixed']
-            if lo is not None:
-                version(lo, eco)
-            if hi is not None:
-                version(hi, eco)
-                check(lo is None or version(lo, eco) < version(hi, eco))
+            bounds(r, eco)
+    elif op == 'releases':
+        eco = package_fields(b, 'day package version' + (' requires' if 'requires' in b else ''))
+        version(b['version'], eco)
+        seen = {b['package']}
+        check(len(items(b.get('requires', []))) <= 10)
+        for req in b.get('requires', []):
+            fields(req, 'package range')
+            name = string(req['package'], PACKAGE)
+            check(name not in seen)
+            seen.add(name)
+            bounds(req['range'], eco)
     else:
         seen = set()
         if op == 'scans':
@@ -120,7 +140,7 @@ def affected(a, v):
 
 
 def weight(a, due, day):
-    return a['severity'] * (10 if a['exploited_day'] is not None else 1) * (5 if day > due else 1)
+    return a['severity'] * (10 if exploited(a, day) else 1) * (5 if day > due else 1)
 
 
 class Fleet:
@@ -154,6 +174,50 @@ class Fleet:
         self.open = {d: {} for d in self.deps}
         self.keys = {}
         self.summary_cache = None
+        self.requires = {}
+        self.via = {d: {} for d in self.deps}
+        self.floor = 0
+        self.history = {d: {} for d in self.deps}
+        self.days = {d: [] for d in self.deps}
+        for d in self.deps:
+            self.remember(d, 0)
+
+    def remember(self, d, day):
+        if self.days[d] and self.days[d][-1] == day:
+            self.days[d].pop()
+        self.days[d].append(day)
+        self.history[d][day] = (self.deps[d].copy(), self.running[d], self.via[d], self.open[d])
+
+    def writable(self, d, day):
+        if self.days[d][-1] != day:
+            self.open[d] = self.open[d].copy()
+            self.remember(d, day)
+        return self.open[d]
+
+    def as_of(self, q):
+        if 'as_of' not in q:
+            return self.day
+        value = q['as_of']
+        check(re.fullmatch('[0-9]+', value))
+        return integer(int(value.lstrip('0') or '0'), self.floor, self.day)
+
+    def at(self, d, day):
+        days = self.days[d]
+        return self.history[d][days[bisect_right(days, day)-1]]
+
+    def roots(self, packages):
+        graph = {p: {q for q, _, _ in self.requires.get((p, version(v,p[0])), ())
+                     if q in packages} for p,v in packages.items()}
+        result = {p: [] for p in graph}
+        for root in sorted(set(graph).difference(*graph.values())):
+            pending, visited = [root], set()
+            while pending:
+                p = pending.pop()
+                if p not in visited:
+                    visited.add(p)
+                    result[p].append(root[1])
+                    pending.extend(graph[p])
+        return result
 
     def visible(self, caller, did):
         return did in self.deps and (caller == 'ops' or caller == 'team/' + self.deps[did]['team_id'])
@@ -197,7 +261,11 @@ class Fleet:
                 return error('already_released')
             self.releases.setdefault(p, {})[key] = b['version']
             self.replay_index.pop(p, None)
-            return 201, dict(release=dict(b, ecosystem=p[0]))
+            reqs = b.get('requires', [])
+            if reqs:
+                self.requires[p,key] = tuple(((p[0],r['package']), *bounds(r['range'],p[0]))
+                                             for r in reqs)
+            return 201, dict(release=dict(b, ecosystem=p[0], requires=reqs))
         if op == 'advisories':
             aid, p = b['advisory_id'], package(b)
             if aid in self.ads:
@@ -209,7 +277,7 @@ class Fleet:
             self.replay_index.pop(p, None)
             for d, packages in self.running.items():
                 if p in packages and affected(a, packages[p]):
-                    self.open[d][aid] = day + deadline(a)
+                    self.writable(d, day)[aid] = day + deadline(a)
             return 201, dict(advisory=a)
         if op == 'exploited':
             a = self.ads[ident]
@@ -225,13 +293,14 @@ class Fleet:
             return 201, dict(plan=dict(b, upgrades=upgrades))
         dep = self.deps[ident]
         if op == 'changes':
+            self.writable(ident, day)
             dep.update({k: v for k, v in b.items() if k != 'day'})
         else:
             packages = {package(i): i['version'] for i in b['packages']}
             if any(version(v, p[0]) not in self.releases.get(p, ()) for p, v in packages.items()):
                 return error('unknown_release')
             old = self.running[ident]
-            active = self.open[ident]
+            active = self.writable(ident, day)
             for p in old.keys() | packages.keys():
                 if old.get(p) == packages.get(p):
                     continue
@@ -241,8 +310,10 @@ class Fleet:
                     else:
                         active.pop(aid, None)
             self.running[ident] = packages
+            self.via[ident] = self.roots(packages)
             dep.update(last_scan_day=day, packages=[dict(ecosystem=e, package=n, version=packages[e,n])
                                                       for e,n in sorted(packages)])
+        self.remember(ident, day)
         return 200, dict(deployment=dep)
 
     def exposures(self, caller, q):
@@ -250,7 +321,6 @@ class Fleet:
         if did is not None and not self.visible(caller, did):
             return error('not_found', 404)
         eco = q.get('ecosystem')
-        check(eco is None or eco in ECOSYSTEMS)
         limit = q.get('limit', '100')
         check(re.fullmatch('[0-9]+', limit))
         limit = integer(int(limit), 1, 500)
@@ -258,38 +328,42 @@ class Fleet:
         if 'after' in q:
             after = tuple(q['after'].split('/'))
             check(len(after) == 2 and all(ID.fullmatch(i) for i in after))
+        check(eco is None or eco in ECOSYSTEMS)
+        day = self.as_of(q)
         rows = []
         for d in [did] if did else sorted(self.deps):
             if d < after[0] or not self.visible(caller, d):
                 continue
-            for aid in sorted(self.open[d]):
+            _, running, via, active = self.at(d, day)
+            for aid in sorted(active):
                 if (d, aid) <= after:
                     continue
                 if eco and self.ads[aid]['ecosystem'] != eco:
                     continue
                 if len(rows) == limit:
                     return 200, dict(exposures=rows, has_more=True)
-                due = self.open[d][aid]
+                due = active[aid]
                 a = self.ads[aid]
                 p = package(a)
                 rows.append(dict(deployment_id=d, advisory_id=aid, ecosystem=p[0], package=p[1],
-                                 version=self.running[d][p], opened_day=due-deadline(a),
-                                 fix_by=due, exploited=a['exploited_day'] is not None,
-                                 overdue=self.day > due))
+                                 version=running[p], via=via[p], opened_day=due-deadline(a),
+                                 fix_by=due, exploited=exploited(a, day),
+                                 overdue=day > due))
         return 200, dict(exposures=rows, has_more=False)
 
-    def summary(self):
-        if self.summary_cache is None:
+    def summary(self, day):
+        if self.summary_cache is None or self.summary_cache['day'] != day:
             count = late = flagged = risk = 0
-            for d, active in self.open.items():
-                c = self.deps[d]['criticality']
+            for d in self.deps:
+                dep, _, _, active = self.at(d, day)
+                c = dep['criticality']
                 count += len(active)
                 for aid, due in active.items():
                     a = self.ads[aid]
-                    late += self.day > due
-                    flagged += a['exploited_day'] is not None
-                    risk += c * weight(a, due, self.day)
-            self.summary_cache = dict(day=self.day, open_exposures=count, overdue=late,
+                    late += day > due
+                    flagged += exploited(a, day)
+                    risk += c * weight(a, due, day)
+            self.summary_cache = dict(day=day, open_exposures=count, overdue=late,
                                       exploited_open=flagged, risk=risk)
         return self.summary_cache
 
