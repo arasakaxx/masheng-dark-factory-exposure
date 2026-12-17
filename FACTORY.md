@@ -175,3 +175,14 @@ All 16 seat sessions (4 stages × 4 seats) were captured automatically by `pytho
 
 - **Generality across tracks**: The exact same four mandate files in [`mandates/`](./mandates/) were executed unchanged on both the unscored `toy` track (2-stage smoke test passed 100% in 23 minutes with 0 rework) and all 4 stages of the `exposure` track (`harness check --track exposure` and `--track toy` both report `0` mandate vocabulary violations).
 - **Reused work disclosure**: The generic mandate templates, offline mandate-hygiene checker, and macOS Band-window timelapse recorder script were prepared prior to the submitted run outside this repository. **Zero application code** under `stage-1/` through `stage-4/` was pre-written or hand-edited—100% of service code, tests, Dockerfiles, and `RUN.md` files were produced autonomously by the Band seats in `room-1.json` through `room-4.json`.
+
+---
+
+## 8. Room Transcript Language & Host Configuration Disclosure
+
+- **Why `room-1.json`–`room-4.json` are primarily in Traditional Chinese (`zh-Hant`)**: Although all four generic mandates in `mandates/` and all four initial stage dispatch prompts are written in English, the host machine's `~/.claude/settings.json` carried the operator's personal language setting (`"language": "Traditional Chinese (Taiwan)"`). `Planner` therefore composed its initial handoff in Traditional Chinese, and the other seats replied in the same language. Because `room-1.json` through `room-4.json` must be submitted verbatim without editing, the transcripts are preserved unchanged; the accompanying 5-minute demo video includes **English captions** on all key handoffs, defect rejections, and recoveries, and Sections 5–6 above summarize every stage's verified outcomes in English.
+- **Host-level instruction & plugin audit**:
+  - `~/.claude/CLAUDE.md`: **not present** during the run.
+  - `~/.codex/AGENTS.md`: **0 bytes (empty)** during the run.
+  - Submission repository root: contained **no** `CLAUDE.md` or `AGENTS.md`.
+  - `~/.claude/settings.json` contained only: (1) `"language": "Traditional Chinese (Taiwan)"`, (2) `"modelSettings": {"claude-opus-5-5": {"autoCompactWindow": 400000}}`, (3) `band-peer@jam` (Band Desktop's required peer plugin), and (4) `tokeneconomizer@tokeneconomizer` (the open-source Apache-2.0 generic token-efficiency plugin, also registered as a Codex hook in `~/.codex/config.toml`). None of these files contained any track-specific, domain-specific, or workflow-steering instructions.
