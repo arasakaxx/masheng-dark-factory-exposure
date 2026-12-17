@@ -13,6 +13,9 @@ from fleet import Fleet, check, error, fields, string, validate
 
 DASHBOARD = Path(__file__).with_name('dashboard.html').read_bytes()
 ROUTES = [
+    ('POST', r'/advisories/([^/]+)/amendments', 'amendments', ('feed',)),
+    ('POST', r'/advisories/([^/]+)/withdrawal', 'withdrawal', ('feed',)),
+    ('POST', r'/acceptances', 'acceptances', ('ops','team')),
     ('POST', r'/yanks', 'yanks', ('feed',)),
     ('POST', r'/freezes', 'freezes', ('ops', 'team')),
     ('POST', r'/releases', 'releases', ('feed',)),
@@ -52,7 +55,7 @@ def authorize(f, caller, op, ident, roles):
         return error('unauthenticated', 401)
     if caller.split('/')[0] not in roles:
         return error('forbidden', 403)
-    if ((op in ('advisory', 'exploited') and ident not in f.ads)
+    if ((op in ('advisory', 'exploited', 'amendments', 'withdrawal') and ident not in f.ads)
             or (op in ('scans', 'changes') and ident not in f.deps)
             or (op == 'deployment' and not f.visible(caller, ident))):
         return error('not_found', 404)
@@ -66,7 +69,7 @@ def original_shape(value):
     return value
 
 
-def apply_event(f, event, op, ident, era=3):
+def apply_event(f, event, op, ident, era=4):
     caller, path, key, body, policy = event[:5]
     if len(event) == 6:
         check(op == 'plans')
@@ -78,20 +81,22 @@ def apply_event(f, event, op, ident, era=3):
         f.accept_saved_plan(body, upgrades)
         reply = 201, dict(plan=dict(body, upgrades=event[5]))
     else:
-        reply = f.transition(op, ident, body, policy, caller)
+        reply = f.transition(op, ident, body, policy, caller, era)
         if op == 'plans' and reply[0] == 201:
             # Retain the chosen upgrades with the keyed request. Plans never
             # change installed versions, so replay only needs the day marker.
             event.append(reply[1]['plan']['upgrades'])
+    if era < 4 and 'advisory' in reply[1]:
+        reply = reply[0], dict(advisory={k:v for k,v in reply[1]['advisory'].items()
+                                         if k not in ('amended_day','withdrawn_day')})
     if era < 3 and op == "releases" and reply[0] == 201:
         del reply[1]["release"]["requires"]
     if era == 1:
         reply = reply[0], original_shape(reply[1])
     status, result = response(reply)
     if status < 300:
-        if f.day != body['day'] or op in ('scans', 'changes', 'advisories', 'exploited'):
-            f.summary_cache = None
-        f.day = body['day']
+        f.summary_cache = None
+        f.day = max(f.day, body['day'])
     f.keys[caller, key] = path, body, (status, result)
     return status, result
 
@@ -104,6 +109,7 @@ def record(event):
 # The day at the schema 3 boundary is also the oldest readable day.
 BOUNDARY = {'schema': 2}
 CURRENT = {'schema': 3}
+REVISIONS = {'schema': 4}
 
 
 def restore(data, schema=1):
@@ -115,9 +121,11 @@ def restore(data, schema=1):
         if f is None:
             f = Fleet(event)
             continue
-        if event in (BOUNDARY, CURRENT):
+        if event in (BOUNDARY, CURRENT, REVISIONS):
             era += 1
             check(era <= schema and line == record({'schema': era}))
+            if era == 4:
+                f.scan_floor = f.day
             if era == 3:
                 f.floor = f.day
             continue
@@ -126,8 +134,12 @@ def restore(data, schema=1):
         op, ident, roles = route('POST', string(path))
         check(op and string(caller) in f.tokens and not authorize(f, caller, op, ident, roles))
         check(len(string(key)) <= 200 and (caller, key) not in f.keys and type(policy) is bool)
-        validate(op, body)
-        check(era == 3 or "requires" not in body)
+        validate(op, body, f.ads.get(ident))
+        if era < 4:
+            check(op not in ('amendments','withdrawal','acceptances') and 'since' not in body)
+        if op == 'acceptances':
+            check(f.visible(caller,body['deployment_id']))
+        check(era >= 3 or "requires" not in body)
         if era == 1:
             check(op not in ('yanks','freezes') and original_shape(body) == body)
         apply_event(f, event, op, ident, era)
@@ -137,13 +149,13 @@ def restore(data, schema=1):
 
 def document(data):
     payload = base64.b64encode(zlib.compress(data, 1)).decode()
-    return dict(format='exposure', schema=3, payload=payload,
+    return dict(format='exposure', schema=4, payload=payload,
                 digest=hashlib.sha256(payload.encode()).hexdigest())
 
 
 def unpack(obj):
     fields(obj, 'format schema payload digest')
-    check(obj['format'] == 'exposure' and type(obj['schema']) is int and obj['schema'] in (1,2,3))
+    check(obj['format'] == 'exposure' and type(obj['schema']) is int and obj['schema'] in (1,2,3,4))
     payload = string(obj['payload'])
     check(hashlib.sha256(payload.encode()).hexdigest() == obj['digest'])
     decoder = zlib.decompressobj()
@@ -155,6 +167,9 @@ def unpack(obj):
     if obj["schema"] < 3:
         fleet.floor = fleet.day
         data += record(CURRENT)
+    if obj['schema'] < 4:
+        fleet.scan_floor = fleet.day
+        data += record(REVISIONS)
     return fleet, data
 
 
@@ -170,7 +185,7 @@ class Journal:
         data = self.file.read()
         end = data.rfind(b'\n') + 1
         self.file.truncate(end)
-        self.fleet = restore(data[:end], 3) if end else None
+        self.fleet = restore(data[:end], 4) if end else None
 
     def replace(self, fleet, data):
         with open('new', 'wb') as out:
@@ -195,7 +210,7 @@ class Journal:
         path = unquote(url.path)
         if method == 'POST' and path == '/_test/reset':
             b = json.loads(raw)
-            return self.replace(Fleet(b), record(b)+record(BOUNDARY)+record(CURRENT))
+            return self.replace(Fleet(b), record(b)+record(BOUNDARY)+record(CURRENT)+record(REVISIONS))
         if method == 'POST' and path == '/_test/import':
             return self.replace(*unpack(json.loads(raw)))
         if method == 'GET' and path == '/_test/export' and f:
@@ -213,15 +228,19 @@ class Journal:
             return response(refusal)
         if method == 'GET':
             q = dict(parse_qsl(url.query, keep_blank_values=True))
+            if op in ('deployment','advisory'):
+                check('known' not in q and (op != 'advisory' or 'as_of' not in q))
             if op == 'deployment':
                 return response((200, dict(deployment=f.at(ident, f.as_of(q))[0])))
             if op == 'advisory':
                 return response((200, dict(advisory=f.ads[ident])))
             if op == 'summary':
-                return response((200, f.summary(f.as_of(q))))
+                return response((200, f.summary(*f.view(q))))
             return response(f.exposures(caller, q))
         b = json.loads(raw)
-        validate(op, b)
+        validate(op, b, f.ads.get(ident))
+        if op == 'acceptances' and not f.visible(caller,b['deployment_id']):
+            return response(error('not_found',404))
         key = headers.get('Idempotency-Key', '')
         check(1 <= len(key) <= 200)
         prior = f.keys.get((caller, key))

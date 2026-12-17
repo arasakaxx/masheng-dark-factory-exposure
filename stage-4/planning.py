@@ -184,7 +184,7 @@ class Planner:
     def groups(self):
         for d,state in self.deployments.items():
             grouped = {}
-            for aid,due in self.f.open[d].items():
+            for aid,due in self.f.deadlines(d,self.day):
                 p = package(self.f.ads[aid])
                 if p not in self.fixed[d] and state.options[p]:
                     grouped.setdefault(p,{})[aid] = due
@@ -193,22 +193,22 @@ class Planner:
                     self.index[p] = self.f.index(p)
                 yield d,p,deadlines,self.index[p]
 
-    def fixes(self,d,p,idx):
+    def fixes(self,d,p,idx,deadlines):
         pos = idx.positions[self.deployments[d].current[p]]
         for k in self.deployments[d].options[p]:
-            if idx.mask[pos] & ~idx.mask[idx.positions[k]]:
+            if sum(idx.bits[a] for a in deadlines) & ~idx.mask[idx.positions[k]]:
                 yield k
 
     def complete(self, verify=False):
         # Existence search needs only one witness per package. Adding
         # moves cannot invalidate a previous negative result: the union
         # would itself have been an admissible extension at that point.
-        for d,p,_,idx in self.groups():
+        for d,p,deadlines,idx in self.groups():
             if not self.room:
                 return
             if p in self.fixed[d]:
                 continue
-            for k in self.fixes(d,p,idx):
+            for k in self.fixes(d,p,idx,deadlines):
                 moves = self.search(d,p,k)
                 if moves:
                     check(not verify)

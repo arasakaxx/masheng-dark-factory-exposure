@@ -1,5 +1,6 @@
 """Deterministic transitions. The HTTP layer serializes calls to Fleet."""
 import re
+from temporal import Timeline
 from bisect import bisect_left, bisect_right
 from versions import version, ECOSYSTEMS
 
@@ -67,7 +68,7 @@ def exploited(a, day):
     return a['exploited_day'] is not None and a['exploited_day'] <= day
 
 
-def validate(op, b):
+def validate(op, b, advisory=None):
     check(type(b) is dict)
     integer(b['day'])
     if op == 'tokens':
@@ -84,8 +85,25 @@ def validate(op, b):
     elif op == 'plans':
         fields(b, 'day slots')
         integer(b['slots'], 0, 1000)
+    elif op == 'amendments':
+        check(len(b)>1 and b.keys() <= {'day','severity','ranges'})
+        if 'severity' in b:
+            integer(b['severity'],0,100)
+        if 'ranges' in b:
+            check(1 <= len(items(b['ranges'])) <= 10)
+            for r in b['ranges']:
+                bounds(r,advisory['ecosystem'])
+    elif op == 'acceptances':
+        fields(b,'day deployment_id advisory_id until')
+        string(b['deployment_id'],ID)
+        string(b['advisory_id'],ID)
+        integer(b['until'],b['day'])
+    elif op == 'withdrawal':
+        fields(b,'day')
     elif op == 'exploited':
-        fields(b, 'day')
+        fields(b,'day since' if 'since' in b else 'day')
+        if 'since' in b:
+            integer(b['since'],0,b['day'])
     elif op == 'freezes':
         fields(b, 'day deployment_id from until')
         string(b['deployment_id'], ID)
@@ -132,6 +150,8 @@ def deadline(a):
 
 
 def affected(a, v):
+    if a.get("withdrawn_day") is not None:
+        return False
     eco = a.get('ecosystem', 'plain')
     current = version(v, eco)
     return any((r['introduced'] is None or version(r['introduced'], eco) <= current)
@@ -143,7 +163,7 @@ def weight(a, due, day):
     return a['severity'] * (10 if exploited(a, day) else 1) * (5 if day > due else 1)
 
 
-class Fleet:
+class Fleet(Timeline):
     def __init__(self, reset):
         fields(reset, 'teams deployments feed_token scanner_token ops_token')
         self.tokens = {role: string(reset[role + '_token']) for role in ('ops', 'feed', 'scanner')}
@@ -177,22 +197,16 @@ class Fleet:
         self.requires = {}
         self.via = {d: {} for d in self.deps}
         self.floor = 0
-        self.history = {d: {} for d in self.deps}
-        self.days = {d: [] for d in self.deps}
+        super().__init__(self.deps)
         for d in self.deps:
             self.remember(d, 0)
 
-    def remember(self, d, day):
-        if self.days[d] and self.days[d][-1] == day:
-            self.days[d].pop()
-        self.days[d].append(day)
-        self.history[d][day] = (self.deps[d].copy(), self.running[d], self.via[d], self.open[d])
-
-    def writable(self, d, day):
-        if self.days[d][-1] != day:
-            self.open[d] = self.open[d].copy()
-            self.remember(d, day)
-        return self.open[d]
+    def view(self,q):
+        day = self.as_of(q)
+        if 'known' not in q:
+            return day,self.day
+        check('as_of' in q and re.fullmatch('[0-9]+',q['known']))
+        return day,integer(int(q['known'].lstrip('0') or '0'),max(day,self.scan_floor),self.day)
 
     def as_of(self, q):
         if 'as_of' not in q:
@@ -200,10 +214,6 @@ class Fleet:
         value = q['as_of']
         check(re.fullmatch('[0-9]+', value))
         return integer(int(value.lstrip('0') or '0'), self.floor, self.day)
-
-    def at(self, d, day):
-        days = self.days[d]
-        return self.history[d][days[bisect_right(days, day)-1]]
 
     def roots(self, packages):
         graph = {p: {q for q, _, _ in self.requires.get((p, version(v,p[0])), ())
@@ -222,9 +232,10 @@ class Fleet:
     def visible(self, caller, did):
         return did in self.deps and (caller == 'ops' or caller == 'team/' + self.deps[did]['team_id'])
 
-    def transition(self, op, ident, b, starting, caller):
+    def transition(self, op, ident, b, starting, caller, era=4):
         day = b['day']
-        if day < self.day:
+        floor = max(self.scan_floor,self.day-14) if era >= 4 and op == 'scans' else self.day
+        if day < floor:
             return error('stale_time')
         if op == 'tokens':
             caller = b['role'] if 'role' in b else 'team/' + b['team_id']
@@ -272,19 +283,36 @@ class Fleet:
                 return error('already_exists')
             a = dict(b, ecosystem=p[0], published_day=day, exploited_day=None)
             del a['day']
-            self.ads[aid] = a
-            self.by_package.setdefault(p, {})[aid] = a
-            self.replay_index.pop(p, None)
-            for d, packages in self.running.items():
-                if p in packages and affected(a, packages[p]):
-                    self.writable(d, day)[aid] = day + deadline(a)
+            a.update(amended_day=None,withdrawn_day=None)
+            self.publish(aid,a,day)
             return 201, dict(advisory=a)
-        if op == 'exploited':
-            a = self.ads[ident]
-            if a['exploited_day'] is not None:
-                return error('already_exploited')
-            a['exploited_day'] = day
+        if op in ('exploited','amendments','withdrawal'):
+            a = self.ads[ident].copy()
+            if a['withdrawn_day'] is not None:
+                return error('withdrawn')
+            if op == 'exploited':
+                if a['exploited_day'] is not None:
+                    return error('already_exploited')
+                if b.get('since',day) < a['published_day']:
+                    return error('before_publication')
+                a['exploited_day'] = b.get('since',day)
+                self.flags[ident] = day
+                self.ads[ident] = self.by_package[package(a)][ident] = a
+            else:
+                if op == 'withdrawal':
+                    a['withdrawn_day'] = day
+                else:
+                    a.update({k:v for k,v in b.items() if k != 'day'},amended_day=day)
+                self.publish(ident,a,day)
             return 200, dict(advisory=a)
+        if op == 'acceptances':
+            d,aid = b['deployment_id'],b['advisory_id']
+            if aid not in self.open[d]:
+                return error('not_exposed')
+            periods = self.accepted[d][aid]
+            periods.append((day,max(b['until'],periods[-1][1] if periods else 0)))
+            return 201, dict(acceptance={'deployment_id':d,'advisory_id':aid,
+                                         'from':day,'until':b['until']})
         if op == 'plans':
             if self.planned == day:
                 return error('already_planned')
@@ -299,22 +327,15 @@ class Fleet:
             packages = {package(i): i['version'] for i in b['packages']}
             if any(version(v, p[0]) not in self.releases.get(p, ()) for p, v in packages.items()):
                 return error('unknown_release')
-            old = self.running[ident]
-            active = self.writable(ident, day)
-            for p in old.keys() | packages.keys():
-                if old.get(p) == packages.get(p):
-                    continue
-                for aid, a in self.by_package.get(p, {}).items():
-                    if p in packages and affected(a, packages[p]):
-                        active.setdefault(aid, day + deadline(a))
-                    else:
-                        active.pop(aid, None)
-            self.running[ident] = packages
-            self.via[ident] = self.roots(packages)
-            dep.update(last_scan_day=day, packages=[dict(ecosystem=e, package=n, version=packages[e,n])
-                                                      for e,n in sorted(packages)])
+            self.scan(ident,day,packages)
+            return 200,dict(deployment=self.deps[ident])
         self.remember(ident, day)
         return 200, dict(deployment=dep)
+
+    def read_ad(self, aid, day, known):
+        a = self.revision(aid,(day,len(self.keys)))
+        flagged = aid in self.flags and self.flags[aid] <= known and exploited(self.ads[aid],day)
+        return a,flagged
 
     def exposures(self, caller, q):
         did = q.get('deployment_id')
@@ -329,12 +350,12 @@ class Fleet:
             after = tuple(q['after'].split('/'))
             check(len(after) == 2 and all(ID.fullmatch(i) for i in after))
         check(eco is None or eco in ECOSYSTEMS)
-        day = self.as_of(q)
+        day,known = self.view(q)
         rows = []
         for d in [did] if did else sorted(self.deps):
             if d < after[0] or not self.visible(caller, d):
                 continue
-            _, running, via, active = self.at(d, day)
+            _, running, via, active = self.at(d, day, known)
             for aid in sorted(active):
                 if (d, aid) <= after:
                     continue
@@ -342,30 +363,47 @@ class Fleet:
                     continue
                 if len(rows) == limit:
                     return 200, dict(exposures=rows, has_more=True)
-                due = active[aid]
-                a = self.ads[aid]
+                a,flagged = self.read_ad(aid,day,known)
+                due = active[aid]+deadline(a)
+                until = self.until(d,aid,day)
                 p = package(a)
                 rows.append(dict(deployment_id=d, advisory_id=aid, ecosystem=p[0], package=p[1],
-                                 version=running[p], via=via[p], opened_day=due-deadline(a),
-                                 fix_by=due, exploited=exploited(a, day),
-                                 overdue=day > due))
+                                 version=running[p], via=via[p], opened_day=active[aid],
+                                 fix_by=due, exploited=flagged, accepted_until=until,
+                                 overdue=until is None and day > due))
         return 200, dict(exposures=rows, has_more=False)
 
-    def summary(self, day):
-        if self.summary_cache is None or self.summary_cache['day'] != day:
+    def summary(self, day, known=None):
+        if known is None:
+            known = self.day
+        if self.summary_cache is None:
+            self.summary_cache = {}
+        key = day,known
+        if key not in self.summary_cache:
             count = late = flagged = risk = 0
+            costs = {}
             for d in self.deps:
-                dep, _, _, active = self.at(d, day)
+                dep, _, _, active = self.at(d, day, known)
                 c = dep['criticality']
                 count += len(active)
-                for aid, due in active.items():
-                    a = self.ads[aid]
-                    late += day > due
-                    flagged += exploited(a, day)
-                    risk += c * weight(a, due, day)
-            self.summary_cache = dict(day=day, open_exposures=count, overdue=late,
-                                      exploited_open=flagged, risk=risk)
-        return self.summary_cache
+                for aid, opened in active.items():
+                    if aid not in costs:
+                        a,flag = self.read_ad(aid,day,known)
+                        costs[aid] = day-deadline(a),flag,a['severity']*(10 if flag else 1)
+                    threshold,flag,cost = costs[aid]
+                    flagged += flag
+                    if self.accepted[d] and self.until(d,aid,day) is not None:
+                        continue
+                    late += opened < threshold
+                    risk += c * cost * (5 if opened < threshold else 1)
+            self.summary_cache[key] = dict(day=day, open_exposures=count, overdue=late,
+                                           exploited_open=flagged, risk=risk)
+        return self.summary_cache[key]
+
+    def deadlines(self,d,day):
+        for aid,opened in self.open[d].items():
+            if self.until(d,aid,day) is None:
+                yield aid,opened+deadline(self.ads[aid])
 
     def available(self, d, day):
         return day % 7 in self.deps[d]['windows'] and not any(
@@ -383,7 +421,8 @@ class Fleet:
         return nxt-day
 
     def index(self, p):
-        return ReleaseIndex(self.releases[p].values(), self.by_package[p], p, self.yanked)
+        ads = {i:a for i,a in self.by_package[p].items() if a.get('withdrawn_day') is None}
+        return ReleaseIndex(self.releases[p].values(), ads, p, self.yanked)
 
     def check_edges(self, upgrades):
         from planning import holds
@@ -433,6 +472,13 @@ class Fleet:
                 for p, current in packages.items():
                     if p not in self.by_package or (d,p) in seen:
                         continue
+                    if self.accepted[d]:
+                        idx = self.index(p)
+                        pos = idx.positions[version(current,p[0])]
+                        for aid,_ in self.deadlines(d,day):
+                            if package(self.ads[aid]) == p:
+                                check(idx.oldest_fix(aid,pos,idx.allowed) is None)
+                        continue
                     if p not in self.replay_index:
                         self.replay_index[p] = self.index(p).fixable()
                     check(version(current,p[0]) not in self.replay_index[p])
@@ -454,7 +500,7 @@ class Fleet:
                 continue
             gap = self.gap(d, day)
             groups = {}
-            for aid, due in active.items():
+            for aid, due in self.deadlines(d,day):
                 p = package(self.ads[aid])
                 groups.setdefault(p, {})[aid] = due
             for p, deadlines in groups.items():
@@ -539,6 +585,7 @@ class ReleaseIndex:
         self.allowed = [j for j,v in enumerate(self.numbers) if (p,v) not in yanked]
         self.spans = {}
         self.daily = {}
+        self.bits = {}
         next_bit = 1
         # Base cost excludes overdue penalties.
         delta = [0] * (len(releases)+1)
@@ -559,7 +606,7 @@ class ReleaseIndex:
             self.spans[i] = merged
             factor = 10000 if a['exploited_day'] is not None else 1000 + 9*a['likelihood']
             self.daily[i] = a['severity'] * factor
-            bit = next_bit
+            self.bits[i] = bit = next_bit
             next_bit <<= 1
             for left, right in merged:
                 delta[left] += self.daily[i]
@@ -601,7 +648,7 @@ class ReleaseIndex:
 
     def gains(self, current, deadlines, day, gap, all_versions=False):
         pos = self.positions[version(current,self.eco)]
-        active = self.mask[pos]
+        active = sum(self.bits[i] for i in deadlines)
         before = self.base[pos]*gap
         # Beyond a long freeze, newly opened advisories can also go overdue.
         delta = [0]*(len(self.mask)+1)

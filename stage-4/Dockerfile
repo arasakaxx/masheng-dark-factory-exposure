@@ -6,5 +6,5 @@ RUN CGO_ENABLED=0 GOPROXY=off go build -o /solver solver.go
 FROM python:3.12-slim
 WORKDIR /app
 COPY --from=build /solver .
-COPY service.py fleet.py planning.py native.py versions.py dashboard.html ./
+COPY temporal.py service.py fleet.py planning.py native.py versions.py dashboard.html ./
 CMD ["python","-B","service.py"]

@@ -39,7 +39,7 @@ def plan(f, day, slots, starting=False, saved=None):
         i = len(names)
         names.append(d)
         grouped = {}
-        for aid,due in f.open[d].items():
+        for aid,due in f.deadlines(d,day):
             grouped.setdefault(package(f.ads[aid]),{})[aid] = due
         criticality = f.deps[d]['criticality']
         gap = f.gap(d,day)
@@ -59,10 +59,10 @@ def plan(f, day, slots, starting=False, saved=None):
                             spans.append(idx.spans[aid])
                         ranked.append((-criticality*weight(f.ads[aid],due,day),i,aid,j,advisories[aid]))
                 else:
-                    key = (p,pos) if saved is not None else (p,pos,gap,frozenset(deadlines.items()))
+                    key = (p,pos,frozenset(deadlines)) if saved is not None else (p,pos,gap,frozenset(deadlines.items()))
                     if key not in memo and saved is not None:
                         memo[key] = len(gains)
-                        gains.append([(0,k) for k in idx.allowed if k>pos and idx.mask[pos] & ~idx.mask[k]])
+                        gains.append([(0,k) for k in idx.allowed if k>pos and sum(idx.bits[a] for a in deadlines) & ~idx.mask[k]])
                     if key not in memo:
                         memo[key] = len(gains)
                         # Only relative benefit matters. Keep arbitrarily large
