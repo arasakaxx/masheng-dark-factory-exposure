@@ -56,7 +56,7 @@ dl{grid-template-columns:1fr 1fr}
 <label for="token">Ops token</label>
 <input id="token" data-testid="dashboard-token" type="text" spellcheck="false" autocapitalize="off" placeholder="Enter your operations token">
 <button type="submit" data-testid="dashboard-open">Open fleet</button>
-<button id="refresh" type="button" data-testid="dashboard-refresh" disabled>Refresh</button>
+<button id="refresh" type="button" data-testid="dashboard-refresh">Refresh</button>
 </form>
 <p id="notice" role="status">Open the fleet to review risk and upcoming fixes.</p>
 <p hidden id="error" role="alert" aria-live="assertive" data-testid="dashboard-error"></p>
@@ -81,7 +81,7 @@ dl{grid-template-columns:1fr 1fr}
 const byId = id => document.getElementById(id);
 const filter = byId('filter'), fleet = byId('fleet'), rows = byId('rows');
 const error = byId('error'), notice = byId('notice'), refresh = byId('refresh');
-let token, complete, generation = 0;
+let token = '', complete, generation = 0;
 
 async function read(path) {
   const response = await fetch(path, {headers:{Authorization:'Bearer '+token}});
@@ -125,8 +125,8 @@ async function load(filterOnly=false) {
   error.hidden = true;
   rows.replaceChildren();
   if (filterOnly && complete) {
+    // Show matching rows immediately, then reconcile with the live fleet.
     render(complete.filter(e => !eco || e.ecosystem===eco),false);
-    return;
   }
   if (!filterOnly) {
     fleet.hidden = true;
@@ -143,14 +143,14 @@ async function load(filterOnly=false) {
     if (summary) for (const el of document.querySelectorAll('dd')) {
       el.textContent = summary[el.dataset.testid.slice(8).replaceAll('-','_')];
     }
-    if (!eco && !page.has_more) complete = page.exposures;
+    if (!eco) complete = page.has_more ? null : page.exposures;
     render(page.exposures,page.has_more);
     notice.textContent = '';
-    fleet.hidden = refresh.disabled = false;
+    fleet.hidden = false;
   } catch (err) {
     if (request !== generation) return;
     complete = null;
-    fleet.hidden = refresh.disabled = true;
+    fleet.hidden = true;
     document.querySelectorAll('dd').forEach(el => el.textContent='');
     notice.textContent = '';
     error.textContent = err.message || 'Unable to load fleet.';

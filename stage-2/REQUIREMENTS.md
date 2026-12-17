@@ -95,8 +95,8 @@ applies with the following changes and interpretations.
 | S2-R37 | Browser checks hidden initial state and cleared error state |
 | S2-R38 | Browser compares summary with API at day 2^53 + 7 |
 | S2-R39 | Browser compares 50 ordered rows, punctuation, due and exploited priority |
-| S2-R40 | Browser tests all five filters and refresh after editing the token without opening |
-| S2-R41 | Browser switches filters, checks refreshed state. Generation counter discards late responses and complete pages filter synchronously |
+| S2-R40 | Browser tests all five filters and refresh before Open, after failure and after editing the input. Refresh uses the last submitted token |
+| S2-R41 | Browser adds a second deployment after a complete read and verifies both rows on filter change. Cached rows render immediately and each selection also fetches current exposures. Generation checks discard late responses |
 | S2-R42 | Browser checks Enter, empty fleet, overflow at 360 and 1280 px. Inspect dashboard.html for live errors, focus, state words and memory-only token |
 | S2-R43 | Policy.test_index exhaustively compares oldest fixes. Protocol.test_rules on starting verifies reuse at capacity |
 | S2-R44 | Audited comparisons below, rules and Policy.test_index check shared slots and costs |
@@ -127,7 +127,7 @@ The 50-way mixed request test peaked at 0.043 s on the candidate.
 The kill test replayed 299 acknowledged mixed writes after a 0.439 s
 restart. The upgrade test matched six response bodies byte for byte,
 including a refusal, through restart and reimport. Chromium observed
-25 same-origin requests and no external resources.
+36 same-origin requests and no external resources.
 
 On world_1 seed 101 both frozen Stage 1 and Stage 2 default policies
 passed audit at loss 43,847,805 (peaks 0.0149 s and 0.0182 s). On
