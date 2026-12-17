@@ -1,0 +1,42 @@
+{
+  "workspace": "/Users/howard/starfield-workspace/band-work/result",
+  "sessions": 16,
+  "models": {
+    "claude-opus-5-5": {
+      "input": 682,
+      "cache_write": 1192570,
+      "cache_read": 66716795,
+      "output": 484104,
+      "first": "2026-12-17T02:44:57.384Z",
+      "last": "2026-12-17T14:01:01.885Z",
+      "sessions": 4
+    },
+    "claude-fable-5-2": {
+      "input": 292,
+      "cache_write": 798894,
+      "cache_read": 19100600,
+      "output": 230901,
+      "first": "2026-12-17T02:22:50.668Z",
+      "last": "2026-12-17T14:01:48.530Z",
+      "sessions": 4
+    },
+    "claude-haiku-5-5": {
+      "input": 112,
+      "cache_write": 359187,
+      "cache_read": 4030644,
+      "output": 50675,
+      "first": "2026-12-17T03:27:04.202Z",
+      "last": "2026-12-17T14:00:58.976Z",
+      "sessions": 4
+    },
+    "gpt-6.3-astra": {
+      "input": 504787,
+      "cache_write": 0,
+      "cache_read": 44334835,
+      "output": 133492,
+      "first": "2026-12-17T02:29:47.691Z",
+      "last": "2026-12-17T13:59:40.279Z",
+      "sessions": 4
+    }
+  }
+}
