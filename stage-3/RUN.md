@@ -25,7 +25,9 @@ and select **Open fleet**. The new fleet starts on day 0 with no exposures.
 
 State is in /app/events on the container writable
 layer. Use `docker restart exposure` to retain it. Removing the container
-discards it. The service uses only the Python standard library. No runtime
+discards it. The image uses the Python and Go standard libraries. Docker compiles
+the planner from solver.go with module downloads disabled, then copies the
+static binary into the Python image. No runtime
 network access beyond inbound HTTP is required.
 
 To measure §14 separately, run a second container.
@@ -116,7 +118,7 @@ and advisory ids as ascending tie breaks. It repeats whole single-upgrade
 walks until stuck, adds a minimum-size bundle for the first fixable exposure
 and restarts. Equal-size bundles use the first encountered solution, trying
 oldest target first and then the most constrained required package first
-(ties follow insertion order from the release requirements and scan).
+(ties follow the order of packages in the scan).
 Supporting versions are tried oldest first.
 
 Run the Stage 3 tests on the disposable candidate.
@@ -132,3 +134,23 @@ The kill and volume command uses the named candidate from the kill test
 above. The migration command requires httpx and a disposable Stage 2
 service on port 18082. The older UPGRADE_TEST command uses Stage 1 on that
 port. Stop the baseline while running either migration.
+
+## Compiled solver verification
+
+From this folder, run the exhaustive reference check against the image.
+It tests both strategies and revalidates their saved plans.
+
+```sh
+docker run --rm --network none -v "$PWD/test_solver.py:/app/test_solver.py:ro" exposure python -B -m unittest -v test_solver
+```
+
+The service sends a compact snapshot to the local solver over standard
+input. Each release gets one bit in a global set of up to 3,000 releases.
+Moving a package removes incompatible versions in both directions, including
+rules on the upgraded package. If a running version becomes incompatible,
+the solver searches every permissible replacement for that package.
+The starting policy skips a deployment on later single-upgrade walks until
+its own choices change. A shared target added elsewhere consumes the very
+slot it saves, so this cannot make an earlier rejected choice affordable.
+The Python implementation remains available for source-only checks without
+the compiled helper and for inputs beyond the stated size limits.

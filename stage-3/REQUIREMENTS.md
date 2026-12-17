@@ -186,16 +186,18 @@ parent must move. Intersect all mandatory ranges and enumerate all newer,
 unyanked choices of one forced package. Recheck edges to previously fixed
 moves, ignoring old edges whose source has moved. Each recursive call fixes
 one more package. Every feasible extension has a branch and the search has
-no node cap. Supporting versions with identical constraints and required
-package sets have identical effects on feasibility. Try the oldest such
-version for each distinct slot cost. The preliminary ranking considers up
+no node cap. The native solver uses global release IDs, a compatibility
+bitset per release and a separate membership check for missing dependencies.
+Each choice removes incompatible releases from the remaining domains.
+The Python reference implementation additionally merges equivalent
+supporting versions at equal slot cost. The preliminary ranking considers up
 to three paid slots per bundle, matching the specification example. This
 limit never applies to the completeness pass. A negative result remains valid after later additions because
 their union with a new witness would have been a feasible extension earlier.
 The baseline minimizes added moves, while the default can take the first
 witness. Slot charges exclude existing non-plain groups.
 
-## Stage 3 measurements
+## Stage 3 measurements before the planner performance revision
 
 Run two fresh instances as in RUN.md. From the challenge's test directory,
 use the supplied black-box client, once on each port per row. The maximum
@@ -225,7 +227,7 @@ for seed, profile in [(101, 'standard'), (202, 'standard'), (303, 'standard'),
 | 505 | staggered | 253859861 | 50610115 | 80.1% | 0.1360 | 0.1905 |
 | 606 | standard maximum | 1068255233 | 489489409 | 54.2% | 0.4648 | 0.4787 |
 
-All twelve runs passed audit. In the first paired run of the final code,
+All twelve runs passed audit. In the first paired run of the earlier code,
 the shared candidate reported a 2.0352 s peak despite passing audit.
 The table reports the solo rerun after stopping the other container.
 HTTP timing hooks on that rerun identified /plans as the slowest request.
@@ -248,3 +250,64 @@ services after 30 steps, replayed the last operation and passed audit at
 loss 18,397,688 and peak 0.080 s. Frozen Stage 2 and Stage 3 both passed
 world_1 and world_2 audit on seed 101 with identical losses of 43,847,805
 and 26,421,096 respectively. Stage 3 peaks were 0.1075 and 0.0859 s.
+
+
+## Full-fleet planner revision
+
+S3-R1, S3-R10–15, S3-R21, S3-R27–31. The compiled solver now handles both
+planning policies and spare-capacity checks during import. Full saved plans
+need only a direct edge check after the existing eligibility checks.
+The solver has a fixed-size bitset for 3,000 releases and up to 30 selected
+packages per deployment. Larger inputs use the Python reference. No search
+is truncated. The static Go binary is built with module downloads disabled.
+
+The independent test_solver.Compiled.test_exhaustive enumerates all 81
+assignments for each of two deployments in 150 generated fleets. It verifies
+300 plans, including shared and plain slots, unavailable targets, missing
+dependencies, cycles, minimum bundle size, every starting walk and re-import
+validation. The invocation in RUN.md mounts only the test source.
+
+The external full-fleet probe uses 300 deployments of 30 packages each,
+3,000 Wren releases and 600 advisories. All responses below were HTTP 201.
+With sparse dependencies and 200 slots the original revision took 2.244 s
+locally. On the revision with the compiled solver, seed 2 measured as follows.
+
+| Graph | Policy | Slots | Request duration in seconds | Upgrades |
+|---|---|---|---|---|
+| Sparse, consecutive days | Default | 200 each | 0.686, 0.407, 0.198 | 6572 each |
+| One requirement | Default | 3 | 0.163 | 290 |
+| No requirements | Default | 3 | 0.093 | 290 |
+| Dense DAG | Default | 3, 200, 1000 | 0.192, 0.185, 0.123 | 164, 3124, 3124 |
+| Dense DAG | Starting | 3, 200, 1000 | 0.171, 0.134, 0.135 | 79, 3091, 3108 |
+
+Dense DAG export and import took 0.0546 and 1.1459 s on the default
+service, 0.0361 and 1.2456 s on the starting service. Both imports returned
+204. The 180,000-exposure history test measured 0.2143 s for planning,
+0.0141 s for the slowest historical page, 0.510 s for import and 1.008 s
+to restart. The mixed 50-request test peaked at 0.0303 s.
+
+test_solver.Compiled.test_last_release_bit exercises the final bit of
+the 3,000-release set, a simultaneous two-package move, refusal when only
+one slot is available and rejection of incomplete or conflicting saved
+plans with both full and partial capacity.
+
+### Quarterly regression on the compiled solver
+
+In a paired run of the largest standard quarter both policies passed audit
+and the clients reported peaks of 1.5084 s starting and 1.5475 s default.
+Separate runs reproduced both losses and passed audit. The maximum row below
+uses the separate timing runs. In both of those the slowest ordinary request
+was POST /plans. Full-quarter imports returned 204 in 2.615 s starting and
+3.531 s default. The paired peaks remain a timing caveat under concurrent
+benchmark load.
+
+| Seed | Profile | Starting loss | Default loss | Reduction | Starting peak (s) | Default peak (s) |
+|---|---|---:|---:|---:|---:|---:|
+| 606 | standard maximum | 1068255233 | 489489409 | 54.2% | 0.5233 | 0.2392 |
+| 101 | standard | 216365506 | 94665813 | 56.2% | 0.2044 | 0.2349 |
+| 202 | standard | 232641654 | 105251877 | 54.8% | 0.1515 | 0.1822 |
+| 303 | standard | 154480194 | 79438311 | 48.6% | 0.1397 | 0.1915 |
+| 404 | shared | 447286986 | 134037196 | 70.0% | 0.1534 | 0.2332 |
+| 505 | staggered | 253859861 | 50610115 | 80.1% | 0.1698 | 0.1318 |
+
+All twelve runs passed audit with the same losses as the previous revision.
