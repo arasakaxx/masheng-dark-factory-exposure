@@ -399,7 +399,10 @@ class Fleet:
             seen.add((d,p))
             slots.add((p, d if p[0] == 'plain' else k))
         check(len(slots) <= body['slots'])
-        if len(slots) < body['slots']:
+        if self.requires:
+            from planning import Planner
+            Planner(self,day,body['slots']).validate(upgrades)
+        elif len(slots) < body['slots']:
             for d, packages in self.running.items():
                 if not self.available(d, day):
                     continue
@@ -414,6 +417,9 @@ class Fleet:
     def plan(self, day, slots, starting):
         if not slots:
             return []
+        if self.requires:
+            from planning import Planner
+            return Planner(self,day,slots).run(starting)
         indices, memo, bundles = {}, {}, {}
         ranked = []
         for d, active in self.open.items():
@@ -566,7 +572,7 @@ class ReleaseIndex:
                 common &= self.mask[j]
         return result
 
-    def gains(self, current, deadlines, day, gap):
+    def gains(self, current, deadlines, day, gap, all_versions=False):
         pos = self.positions[version(current,self.eco)]
         active = self.mask[pos]
         before = self.base[pos]*gap
@@ -583,7 +589,7 @@ class ReleaseIndex:
                     delta[right] -= extra
         gains = []
         penalty = start = 0
-        for j in self.targets:
+        for j in self.allowed if all_versions else self.targets:
             if j > pos and active & ~self.mask[j]:
                 penalty += sum(delta[start:j+1])
                 start = j+1
