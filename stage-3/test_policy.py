@@ -93,3 +93,61 @@ class SharedTargets(unittest.TestCase):
         self.assertEqual(plan(2,False),[('a','3'),('b','3')])
         fleet.freezes['b'] = [(1,3),(3,7)]
         self.assertEqual(fleet.gap('b',0),10)
+
+
+class Simultaneous(unittest.TestCase):
+    def test_enumeration(self):
+        from itertools import product
+        from random import Random
+        from fleet import Fleet
+        from test_api import RESET
+        from planning import Deployment
+        random = Random(1)
+        packages = [('plain',str(i)) for i in range(4)]
+        assignments = [{p:(k,0,0) for p,k in zip(packages,values) if k}
+                       for values in product(range(3),repeat=4)]
+        for _ in range(1000):
+            fleet = Fleet(RESET)
+            for p in packages:
+                fleet.releases[p] = {(j,0,0):f'{j}.0.0' for j in range(3)}
+                for k in fleet.releases[p]:
+                    fleet.requires[p,k] = tuple((q,(random.randrange(3),0,0),(random.randrange(1,4),0,0))
+                                                for q in packages if p!=q and random.randrange(3)==0)
+            state = Deployment(fleet,{p:'0.0.0' for p in packages})
+            def valid(m):
+                now = state.current | m
+                return all((p not in m and q not in m) or lo<=now[q]<hi
+                           for p,k in now.items() for q,lo,hi in fleet.requires[p,k])
+            allowed = [m for m in assignments if valid(m)]
+            for p in packages:
+                k = (1,0,0)
+                expected = min((len(m) for m in allowed if m.get(p)==k),default=0)
+                got = state.solve({},p,k,4,set())
+                self.assertEqual(len(got or {}),expected)
+                self.assertTrue(not got or valid(got))
+                if got:
+                    self.assertFalse(state.solve({},p,k,expected-1,set(),minimum=False))
+
+
+class Boundaries(unittest.TestCase):
+    def test_nested_upgrade(self):
+        from service import record, unpack, document, BOUNDARY, CURRENT, encode
+        from test_api import RESET, REL
+        events = [RESET,['feed','/releases','a',REL,False]]
+        data = b''.join(map(record,events))
+        old = dict(document(data),schema=1)
+        migrated,log = unpack(old)
+        self.assertEqual(migrated.keys['feed','a'][2],(201,encode(dict(release=REL))))
+        self.assertEqual(log,data+record(BOUNDARY)+record(CURRENT))
+        body = dict(REL,day=8,version='2.0.0',ecosystem='wren')
+        data += record(BOUNDARY)+record(['feed','/releases','b',body,False])
+        upgraded,log = unpack(dict(document(data),schema=2))
+        for f in (upgraded,unpack(document(log))[0]):
+            self.assertEqual(f.floor,8)
+            self.assertEqual(f.keys['feed','a'][2],(201,encode(dict(release=REL))))
+            self.assertEqual(f.keys['feed','b'][2],(201,encode(dict(release=body))))
+            self.assertFalse(f.requires)
+        for bad in [data,log+record(CURRENT),data+record(
+                ['feed','/releases','c',dict(body,requires=[]),False])+record(CURRENT)]:
+            with self.assertRaises(ValueError):
+                unpack(document(bad))

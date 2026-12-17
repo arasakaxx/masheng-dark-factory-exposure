@@ -19,6 +19,27 @@ class Deployment:
             self.options[p] = [k for k in sorted(fleet.releases[p])
                                if k > v and (p,k) not in fleet.yanked]
         self.cache = {}
+        self.constraints = {}
+
+    def restrictions(self, p, k):
+        """For each neighbour, encode whether it can stay and which moves fit."""
+        key = p,k
+        if key not in self.constraints:
+            allowed = {}
+            for q,lo,hi in self.edges.get(key, ()):
+                if q not in self.current:
+                    self.constraints[key] = None
+                    return None
+                allowed[q] = {v for v in self.options[q] if holds(v,lo,hi)}
+                if holds(self.current[q],lo,hi):
+                    allowed[q].add(self.current[q])
+            for h,lo,hi in self.parents.get(p, ()):
+                if not holds(k,lo,hi):
+                    if h not in allowed:
+                        allowed[h] = set(self.options[h])
+                    allowed[h].discard(self.current[h])
+            self.constraints[key] = allowed
+        return self.constraints[key]
 
     def conflict(self, moves):
         # For a touched edge at least one endpoint is already fixed. If
@@ -35,7 +56,7 @@ class Deployment:
                     return h,None,None
         return None
 
-    def solve(self, fixed, p, target, room, shared, single=False):
+    def solve(self, fixed, p, target, room, shared, single=False, minimum=True):
         if p in fixed:
             return None
         # A free slot can only match an existing non-plain group.
@@ -45,31 +66,54 @@ class Deployment:
         if cost(p,target) > room:
             return None
         key = (tuple(sorted(fixed.items())), p, target, min(room,len(self.current)),
-               frozenset(shared) if room < len(self.current) else None, single)
+               frozenset(shared) if room < len(self.current) else None, single, minimum)
         if key in self.cache:
             return self.cache[key]
         moves = fixed.copy()
         best = None
 
-        def visit(q,k,left):
+        def visit(q,k,left,required):
             nonlocal best
             left -= cost(q,k)
             if left < 0 or (best and len(moves)+1 >= len(best)):
                 return
+            restrictions = self.restrictions(q,k)
+            if restrictions is None:
+                return
+            pending = required.copy()
+            for dep,domain in restrictions.items():
+                if dep in moves:
+                    if moves[dep] not in domain and any(
+                            dest == dep and not holds(moves[dep],lo,hi)
+                            for dest,lo,hi in self.edges.get((q,k), ())):
+                        return
+                elif self.current[dep] not in domain:
+                    if single:
+                        return
+                    if dep in pending:
+                        domain = domain & pending[dep]
+                    if not domain:
+                        return
+                    pending[dep] = domain
+            # A moved original parent must obey its new edges, not the
+            # discarded ones. Check only actual edges into this new target.
+            for src,val in moves.items():
+                for dest,lo,hi in self.edges.get((src,val), ()):
+                    if dest == q and not holds(k,lo,hi):
+                        return
             moves[q] = k
-            problem = self.conflict(moves)
-            if problem is None:
+            if not pending:
                 best = moves.copy()
-            elif problem and not single:
-                dep,lo,hi = problem
-                for v in self.options[dep]:
-                    if holds(v,lo,hi):
-                        visit(dep,v,left)
-                        if best and len(best) == len(moves)+1:
-                            break
+            elif (not best or len(moves)+len(pending)<len(best)) and (
+                    len(pending)<=left or shared):
+                dep = min(pending,key=lambda x:len(pending[x]))
+                for v in sorted(pending.pop(dep)):
+                    visit(dep,v,left,pending)
+                    if best and (not minimum or len(best)==len(moves)+len(pending)+1):
+                        break
             del moves[q]
 
-        visit(p,target,room)
+        visit(p,target,room,{})
         result = {q:v for q,v in best.items() if q not in fixed} if best else None
         self.cache[key] = result
         return result
@@ -80,6 +124,7 @@ class Planner:
         self.f = fleet
         self.day = day
         self.room = slots
+        self.minimum = False
         self.shared = set()
         self.fixed = defaultdict(dict)
         self.deployments = {}
@@ -102,7 +147,7 @@ class Planner:
         self.fixed[d].update(moves)
 
     def search(self,d,p,k,single=False):
-        return self.deployments[d].solve(self.fixed[d],p,k,self.room,self.shared,single)
+        return self.deployments[d].solve(self.fixed[d],p,k,self.room,self.shared,single,self.minimum)
 
     def groups(self):
         for d,state in self.deployments.items():
@@ -148,6 +193,7 @@ class Planner:
             self.complete(True)
 
     def starting(self):
+        self.minimum = True
         ranked = []
         for d,p,deadlines,idx in self.groups():
             c = self.f.deps[d]['criticality']

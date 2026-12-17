@@ -260,7 +260,7 @@ class API(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv('KILL_TEST'), 'opt-in destructive container test')
     def test_kill(self):
-        name = 'exp-s2-b-cand'
+        name = 'exp-s3-b-cand'
         ack = []
         def writer():
             for day in range(1,10000):
@@ -292,7 +292,7 @@ class API(unittest.TestCase):
         self.assertTrue(ack)
         self.assertGreaterEqual(call('/summary')['day'],ack[-1]['day'])
         for b in ack:
-            self.assertEqual(call('/releases',b,'f',str(b['day']),201),dict(release=dict(b,ecosystem='plain')))
+            self.assertEqual(call('/releases',b,'f',str(b['day']),201),dict(release=dict(b,ecosystem='plain',requires=[])))
         call(SCAN,scan(call('/summary')['day'],ack[0]['version']),'s')
 
 

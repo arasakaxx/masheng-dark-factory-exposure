@@ -130,7 +130,7 @@ class Protocol(unittest.TestCase):
         self.assertTrue(all(c==201 for c,_ in result[3::5]))
         self.assertTrue(all(c==200 for c,_ in result[4::5]))
 
-    @unittest.skipUnless(os.getenv('KILL_TEST'), 'requires exp-s2-b-cand')
+    @unittest.skipUnless(os.getenv('KILL_TEST'), 'requires exp-s3-b-cand')
     def test_restart(self):
         ack = []
         def write():
@@ -159,7 +159,7 @@ class Protocol(unittest.TestCase):
 
 
 def restart():
-    name = 'exp-s2-b-cand'
+    name = 'exp-s3-b-cand'
     subprocess.run(['docker','kill','-s','KILL',name],check=True)
     if hasattr(local,'conn'):
         local.conn.close()
