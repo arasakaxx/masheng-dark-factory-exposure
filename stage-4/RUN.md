@@ -1,4 +1,4 @@
-# Exposure Stage 3
+# Exposure Stage 4
 
 Run this command from this directory with Docker installed.
 
@@ -51,16 +51,16 @@ For the kill test, free port 18080 first. The following commands start and
 remove the exact disposable container the test kills and restarts.
 
 ```sh
-docker run -d --name exp-s3-b-cand --cpus 2 --memory 3g -e PORT=8080 -p 127.0.0.1:18080:8080 exposure
+docker run -d --name exp-s4-b-cand --cpus 2 --memory 3g -e PORT=8080 -p 127.0.0.1:18080:8080 exposure
 curl --retry 6 --retry-all-errors --retry-connrefused http://127.0.0.1:18080/health
 KILL_TEST=1 python3 -B -m unittest -v test_api.API.test_kill test_stage2.Protocol.test_restart
-docker rm -f exp-s3-b-cand
+docker rm -f exp-s4-b-cand
 ```
 
 For browser checks use a host Python with Playwright and its Chromium
 installed. Run `python3 -B test_dashboard.py`. The test resets the service.
 For migration checks start the Stage 1 image on port 18082 and the
-disposable candidate as exp-s3-b-cand on 18080 as above. Run
+disposable candidate as exp-s4-b-cand on 18080 as above. Run
 `UPGRADE_TEST=1 python3 -B -m unittest -v test_stage2.Upgrade` with
 httpx installed. This resets both services and kills and restarts the candidate.
 Run the protocol checks on the baseline with
@@ -100,8 +100,8 @@ Schema 3 appends a second boundary. Import from either previous service
 sets the earliest readable day to the day at that boundary. This survives
 another export and restore. Native histories start at day zero. Historical
 reads use the last deployment snapshot on or before the requested day.
-Snapshots share immutable scan data, graph roots and unchanged deadline
-maps. A new day copies a deployment's deadline map on the first mutation.
+Snapshots share immutable scan data, graph roots and unchanged opening-day
+maps. A new day copies a deployment’s opening-day map on the first mutation.
 Advisory exploit dates are compared to the requested day.
 
 For releases with dependencies, the default mode estimates benefit for each
@@ -154,3 +154,32 @@ its own choices change. A shared target added elsewhere consumes the very
 slot it saves, so this cannot make an earlier rejected choice affordable.
 The Python implementation remains available for source-only checks without
 the compiled helper and for inputs beyond the stated size limits.
+
+## Stage 4
+
+Schema 4 adds a boundary for the oldest permitted scan and knowledge day.
+The existing schema 3 boundary still governs historical reads. A request's
+position in the log breaks ties within a day. A late scan rewrites snapshots
+of one deployment over at most 14 days. For each affected date the server
+retains the previous snapshot once per receipt day. A historical read
+selects the first replacement strictly after the knowledge cutoff and uses
+its saved predecessor, or the latest state if none exists. The service
+stores opening days and computes deadlines using the revision on the day
+read. It checks both discovery day and effective day for exploitation.
+Acceptance intervals use a prefix maximum of expiry dates per pair.
+
+The default and starting policies both exclude accepted exposures from
+their lists of required fixes. A failed upgrade needs no special signal.
+Plans never install packages, so an unconfirmed upgrade can be selected
+again at a later window. The original risk model still ranks joint fixes
+and the last pass still searches for any required feasible extension.
+
+Use the named disposable candidate above for these additional tests.
+The last command needs a disposable Stage 3 instance on port 18082 and
+httpx. The volume check also invokes Docker to report memory.
+
+```sh
+python3 -B -m unittest -v test_stage4
+KILL_TEST=1 LOAD_TEST=1 python3 -B -m unittest -v test_stage4.Revisions.test_crash test_stage4.Revisions.test_volume
+UPGRADE_3=1 python3 -B -m unittest -v test_stage4.Revisions.test_upgrade
+```

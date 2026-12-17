@@ -217,3 +217,155 @@ class Revisions(unittest.TestCase):
                     q = f'?as_of={d}&known={k}'
                     self.assertEqual((rows(q),call('/summary'+q)),oracle(d,k),q)
                 self.assertEqual(rows(f'?as_of={d}'),oracle(d,21)[0])
+
+    def test_parallel(self):
+        seed()
+        call(SCAN,scan(0,'1.9.0'),'s')
+        call(CHANGE,dict(day=10,criticality=2))
+        barrier = threading.Barrier(50)
+        jobs = [(AMEND,dict(day=10,severity=99),'f','same',200),
+                (ACCEPT,acceptance(10,20),'o',None,201),
+                (SCAN,scan(3,'1.9.0'),'s',None,200),
+                ('/exposures?as_of=5&known=6',None,'o',None,200),
+                ('/summary?as_of=10&known=10',None,'o',None,200),
+                ('/plans',dict(day=10,slots=1),'o','plan',201)]
+        def run(i):
+            args = jobs[i%len(jobs)]
+            barrier.wait(timeout=5)
+            start = time.monotonic()
+            reply = call(*args)
+            return reply,time.monotonic()-start
+        with ThreadPoolExecutor(50) as pool:
+            results = list(pool.map(run,range(50)))
+        for j in (0,3,5):
+            self.assertTrue(all(r==results[j][0] for r,_ in results[j::len(jobs)]))
+        print('50 mixed',max(t for _,t in results))
+        self.assertEqual(rows()[0]['accepted_until'],20)
+        self.assertEqual(rows()[0]['fix_by'],7)
+        call('/_test/import',call('/_test/export'),expect=204)
+
+    @unittest.skipUnless(os.getenv('KILL_TEST'),'requires exp-s4-b-cand')
+    def test_crash(self):
+        seed()
+        call('/advisories',dict(ADV,advisory_id='B'),'f',expect=201)
+        call(SCAN,scan(0,'1.9.0'),'s')
+        ack = []
+        def write(path,body,token='f',status=200):
+            args = path,body,token,'durable'+str(len(ack)),status
+            ack.append((args,call(*args)))
+        write(AMEND,dict(day=2,severity=80))
+        write(FLAG,dict(day=3,since=1))
+        write(WITHDRAW.replace('/A/','/B/'),dict(day=3))
+        write(ACCEPT,acceptance(3,11),'a',201)
+        write(SCAN,scan(1,None),'s')
+        write(SCAN,scan(2,'1.9.0'),'s')
+        write('/plans',dict(day=4,slots=1),'o',201)
+        def views():
+            return [(rows(q),call('/summary'+q)) for d in range(5)
+                    for q in [f'?as_of={d}']+[f'?as_of={d}&known={k}' for k in range(d,5)]]
+        before = views()
+        def writer():
+            try:
+                for _ in range(500):
+                    write(AMEND,dict(day=4,severity=80))
+                    write(SCAN,scan(2,'1.9.0'),'s')
+                    write(ACCEPT,acceptance(4,11),'o',201)
+                    write('/plans',dict(day=4,slots=1),'o','already_planned')
+                    write(WITHDRAW.replace('/A/','/B/'),dict(day=4),'f','withdrawn')
+            except OSError:
+                return
+        thread = threading.Thread(target=writer)
+        thread.start()
+        thread.join(.3)
+        self.assertTrue(thread.is_alive())
+        restart()
+        thread.join()
+        self.assertEqual(call('/summary')['day'],4)
+        self.assertEqual(views(),before)
+        for args,result in ack:
+            self.assertEqual(call(*args),result)
+        print('durable Stage 4',len(ack))
+
+    @unittest.skipUnless(os.getenv('UPGRADE_3'),'requires Stage 3 on 18082')
+    def test_upgrade(self):
+        import httpx
+        with httpx.Client(base_url='http://127.0.0.1:18082') as old, httpx.Client(
+                base_url='http://127.0.0.1:18080') as cur:
+            self.assertEqual(old.post('/_test/reset',json=RESET).status_code,204)
+            def replay(client):
+                results = []
+                for i,(path,body,token) in enumerate([
+                    ('/releases',REL,'f'),('/releases',REL,'f'),
+                    ('/releases',dict(REL,version='2.0.0'),'f'),('/advisories',ADV,'f'),
+                    (SCAN,scan(0,'1.9.0'),'s'),(FLAG,dict(day=1),'f'),
+                    (CHANGE,dict(day=1,criticality=3),'o'),('/yanks',dict(REL,day=2),'f'),
+                    ('/freezes',{'day':2,'deployment_id':'b','from':2,'until':9},'o'),
+                    ('/plans',dict(day=3,slots=1),'o'),(SCAN,scan(2,None),'s')]):
+                    r = client.post(path,json=body,headers={'Authorization':'Bearer '+token,
+                                                           'Idempotency-Key':f'old{i}'})
+                    results.append((r.status_code,r.content))
+                self.assertEqual([s for s,_ in results],[201,409,201,201,200,200,200,200,201,201,409])
+                return results
+            expected = replay(old)
+            call('/_test/import',old.get('/_test/export').json(),expect=204)
+            for step in range(3):
+                if step==1:
+                    restart()
+                if step==2:
+                    call('/_test/import',call('/_test/export'),expect=204)
+                self.assertEqual(replay(cur),expected)
+                call(SCAN,scan(2,None),'s',expect='stale_time')
+                call('/summary?as_of=0&known=2',expect='validation_failed')
+                self.assertEqual(call('/summary?as_of=0&known=3')['risk'],180)
+                self.assertIsNone(rows()[0]['accepted_until'])
+                a = call('/advisories/A')['advisory']
+                self.assertIsNone(a['amended_day'])
+                self.assertIsNone(a['withdrawn_day'])
+            call(AMEND,dict(day=5,severity=70),'f')
+            call(ACCEPT,acceptance(5,7),expect=201)
+            call(SCAN,scan(3,'1.9.0'),'s')
+            call(WITHDRAW,dict(day=6),'f')
+            self.assertFalse(rows())
+            reset()
+            call(CHANGE,dict(day=3,criticality=2))
+            call('/summary?as_of=0&known=0')
+
+    @unittest.skipUnless(os.getenv('LOAD_TEST'),'full fleet')
+    def test_volume(self):
+        import subprocess
+        from test_stage3 import Stage3
+        Stage3('test_history_volume').test_history_volume()
+        def timed(path,*args,**kw):
+            start = time.monotonic()
+            response = call(path,*args,**kw)
+            print(path,round(time.monotonic()-start,4))
+            return response
+        timed('/deployments/0/scans',dict(day=165,packages=[]),'s')
+        timed('/advisories/1/amendments',dict(day=179,severity=95,
+              ranges=[dict(introduced=None,fixed='28.0.0')]),'f')
+        timed(ACCEPT,acceptance(179,180,'1','1'),expect=201)
+        timed('/advisories/2/withdrawal',dict(day=179),'f')
+        for query,total in [('as_of=178',179400),('as_of=178&known=178',180000),
+                            ('as_of=179&known=179',299*599)]:
+            self.assertEqual(timed('/summary?'+query)['open_exposures'],total)
+            cursor = ''
+            count = 0
+            peak = 0
+            while True:
+                start = time.monotonic()
+                page = call('/exposures?limit=500&'+query+cursor)
+                peak = max(peak,time.monotonic()-start)
+                count += len(page['exposures'])
+                if not page['has_more']:
+                    break
+                last = page['exposures'][-1]
+                cursor = '&after='+last['deployment_id']+'/'+last['advisory_id']
+            self.assertEqual(count,total)
+            print(query,count,'peak',round(peak,4))
+        before = call('/summary')
+        timed('/_test/import',timed('/_test/export'),expect=204)
+        subprocess.run(['docker','stats','--no-stream','--format','{{.MemUsage}}','exp-s4-b-cand'],check=True)
+        if os.getenv('KILL_TEST'):
+            restart()
+        self.assertEqual(call('/summary'),before)
+        self.assertEqual(call('/summary?as_of=178&known=178')['open_exposures'],180000)
