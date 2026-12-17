@@ -385,6 +385,20 @@ class Fleet:
     def index(self, p):
         return ReleaseIndex(self.releases[p].values(), self.by_package[p], p, self.yanked)
 
+    def check_edges(self, upgrades):
+        from planning import holds
+        changes = {}
+        for u in upgrades:
+            p = package(u)
+            changes.setdefault(u['deployment_id'], {})[p] = version(u['version'],p[0])
+        for d,moved in changes.items():
+            final = {p:version(v,p[0]) for p,v in self.running[d].items()}
+            final.update(moved)
+            for p,v in final.items():
+                for q,lo,hi in self.requires.get((p,v),()):
+                    if p in moved or q in moved:
+                        check(holds(final.get(q),lo,hi))
+
     def accept_saved_plan(self, body, upgrades):
         day = body['day']
         check(day >= self.day and day != self.planned)
@@ -400,8 +414,18 @@ class Fleet:
             slots.add((p, d if p[0] == 'plain' else k))
         check(len(slots) <= body['slots'])
         if self.requires:
-            from planning import Planner
-            Planner(self,day,body['slots']).validate(upgrades)
+            # Full plans need only a final-state edge check. Avoid rebuilding
+            # a planning problem for every such day during import and restart.
+            if len(slots) == body['slots']:
+                self.check_edges(upgrades)
+                self.planned = day
+                return
+            import native
+            if native.supported(self):
+                native.plan(self,day,body['slots'],saved=upgrades)
+            else:
+                from planning import Planner
+                Planner(self,day,body['slots']).validate(upgrades)
         elif len(slots) < body['slots']:
             for d, packages in self.running.items():
                 if not self.available(d, day):
@@ -418,6 +442,9 @@ class Fleet:
         if not slots:
             return []
         if self.requires:
+            import native
+            if native.supported(self):
+                return native.plan(self,day,slots,starting)
             from planning import Planner
             return Planner(self,day,slots).run(starting)
         indices, memo, bundles = {}, {}, {}
