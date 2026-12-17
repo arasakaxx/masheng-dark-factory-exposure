@@ -1,9 +1,9 @@
-# Exposure Stage 1 verification ledger
+# Exposure Stage 2 verification ledger
 
 Run the commands in RUN.md on a disposable instance. Names below refer to
 `test_api.API.test_*` unless qualified. Replay.test_saved_plan in test_policy checks restoration without invoking the planner and rejects inconsistent saved upgrades. The policy checks use
 `test_policy.Policy.test_index`. The quarter comparison uses the supplied
-Stage 1 simulator as an external black box, with audit after each play.
+Stage 1 and Stage 2 simulators as an external black box, with audit after each play.
 
 | ID | Contract and check |
 |---|---|
@@ -43,40 +43,93 @@ Stage 1 simulator as an external black box, with audit after each play.
 | R34 | Policy.test_index checks oldest eligible release per highest-weight advisory. Quarterly audits and paired loss results below compare the two modes. |
 | R35 | Policy.test_index compares aggregate risk across seven window gaps and overlapping ranges. No speculative upgrades are used. |
 | R36 | lifecycle and volume compare summary totals including strict overdue, exploited and risk. |
-| R37 | validation checks absent and oversized keys. All seven POST operations share key validation. |
+| R37 | validation checks absent and oversized keys. All nine keyed POST operations share key validation. |
 | R38 | replay and transfer check caller scope across rotation, refusal replay, path conflict and old requests after time advances. |
 | R39 | replay uses reordered JSON and validation reuses a key after errors. kill and transfer cover durability. Pre-key errors do not reserve keys. |
 | R40 | history, transfer and volume export replayable history including refusals. The digest covers the parsed base64 payload. Format and integer schema must match exactly. |
 | R41 | history checks token history, refusal replay and reopening. transfer rejects invalid formats and digests atomically and restores reordered JSON. volume compares totals after import. The service validates each checksummed event against reconstructed state before replacing live data. |
+## Stage 2 verification
 
-## Quarter loss
+Short names below refer to test_stage2.py, test_dashboard.py (browser),
+test_api.py (API) and test_policy.py (Policy). The inherited ledger above
+applies with the following changes and interpretations.
 
-| Seed | Size | Starting | Default | Reduction |
-|---|---|---:|---:|---:|
-| 101 | default | 60,511,049 | 43,847,805 | 27.5% |
-| 202 | default | 87,380,700 | 49,471,857 | 43.4% |
-| 303 | default | 62,589,056 | 33,131,174 | 47.1% |
-| 404 | 300 deployments, 20 teams, 100 packages, 600 advisories, 180 days | 291,357,951 | 141,150,223 | 51.6% |
+| ID | Observable check |
+|---|---|
+| S2-R1 | API suite, volume and kill, both harness stages and audited quarters |
+| S2-R2 | Inspect service.ROUTES and Handler, check harness claimed stage |
+| S2-R3 | Protocol.test_identity uses two ecosystems for z in a single scan |
+| S2-R4 | identity checks absent defaults and rejects explicit null, unknown, empty and non-string values |
+| S2-R5 | identity, rules, API lifecycle and Upgrade.test_bytes check new records carry ecosystem |
+| S2-R6 | identity rejects duplicate composite keys and checks sorted scan output |
+| S2-R7 | identity checks filtered has_more, cursor, empty filter and visibility before query validation |
+| S2-R8 | Versions.test_grammar and identity cover ASCII full match, length, range and validation before key |
+| S2-R9 | grammar and order test 9 digits, leading zeroes and zero |
+| S2-R10 | API validation and Versions check plain triples |
+| S2-R11 | grammar and order cover wren empty segments, builds and numeric identifiers |
+| S2-R12 | order checks numeric after alphanumeric, prefixes and build equivalence |
+| S2-R13 | grammar rejects heron stacked suffixes, bad epochs and extra segments |
+| S2-R14 | order checks suffix ladder, epoch and release padding |
+| S2-R15 | grammar checks crane revision delimiters and digit run limit |
+| S2-R16 | order checks tilde, end, letters, punctuation, revision and implicit zero |
+| S2-R17 | identity and rules check equivalent publication, ranges, scans and yank aliases |
+| S2-R18 | identity checks scan spelling and continuous clocks. rules checks release spelling for plans and yanks |
+| S2-R19 | Cached versions.version, API volume and maximum audit timings |
+| S2-R20 | rules checks two deployments share a heron slot. API volume checks independent plain slots |
+| S2-R21 | rules and simulator audits check windows, freeze, releases, unique pairs and capacity |
+| S2-R22 | Policy.test_index checks fixability, both simulator audits check completeness |
+| S2-R23 | API transfer, lifecycle and Replay.test_saved_plan check stable plans without installation |
+| S2-R24 | rules checks feed role, key reuse, unknown and duplicate yanks |
+| S2-R25 | rules confirms yanked releases remain scannable and unique, ineligible for future plans |
+| S2-R26 | rules and restart check persistence and replay of yanks |
+| S2-R27 | rules checks roles, day type and closed interval |
+| S2-R28 | rules treats body ID visibility as a keyed state check after time validation |
+| S2-R29 | rules accepts overlapping freezes and tests both endpoints plus subsequent availability |
+| S2-R30 | rules and restart exercise freeze history and response replay |
+| S2-R31 | Upgrade.test_bytes and day-30 world_1 migration exercise schema 1 transfer |
+| S2-R32 | Upgrade compares six statuses and literal bodies before and after kill and schema 2 round trip |
+| S2-R33 | API transfer rejects schema and digest changes atomically. rules restores schema 2 |
+| S2-R34 | Browser opens without credentials and intercepts same-origin traffic |
+| S2-R35 | Browser locates controls, summary and all four fields on 50 rows by test ID |
+| S2-R36 | Browser tests empty, unknown, team and post-success invalid credentials |
+| S2-R37 | Browser checks hidden initial state and cleared error state |
+| S2-R38 | Browser compares summary with API at day 2^53 + 7 |
+| S2-R39 | Browser compares 50 ordered rows, punctuation, due and exploited priority |
+| S2-R40 | Browser tests all five filters and refresh after editing the token without opening |
+| S2-R41 | Browser switches filters, checks refreshed state. Generation counter discards late responses and complete pages filter synchronously |
+| S2-R42 | Browser checks Enter, empty fleet, overflow at 360 and 1280 px. Inspect dashboard.html for live errors, focus, state words and memory-only token |
+| S2-R43 | Policy.test_index exhaustively compares oldest fixes. Protocol.test_rules on starting verifies reuse at capacity |
+| S2-R44 | Audited comparisons below, rules and Policy.test_index check shared slots and costs |
+| S2-R45 | Paired external simulator runs below |
+| S2-R46 | Protocol.test_restart and test_concurrency exercise kill during writes and 50 synchronized requests |
+| S2-R47 | Build from RUN.md, inspect git status, frozen diff, tracked modes and find stage-2 -name .git |
 
-These samples measure performance on the same quarter per pair. They do
-not imply a guaranteed reduction for every possible input.
+## Measurements
 
-## History and skew regression (R3, R4, R5, R32, R41)
+Paired world_2 quarters on the same inputs, with world.audit after each
+play. Starting and default used separate 2 vCPU, 3 GiB containers.
+The last two columns are peak request durations in seconds from the
+final run. A second execution of each seed gave identical losses.
 
-The Checker replay scenario builds up to day 179 with daily plans, 300
-deployments, seven-day availability and 600 advisories. The skewed case
-concentrates 3000 releases in one package with ten ranges per advisory.
-The wide case spreads releases over 100 packages. Measurements in seconds
-on a 2 vCPU, 3 GiB container include the full HTTP round trip.
+| Seed | Size | Starting loss | Default loss | Reduction | Starting peak | Default peak |
+|---|---|---:|---:|---:|---:|---:|
+| 101 | default | 53,325,461 | 26,421,096 | 50.5% | 0.0294 | 0.0341 |
+| 202 | default | 37,814,165 | 17,163,464 | 54.6% | 0.1097 | 0.1098 |
+| 303 | default | 53,085,544 | 18,547,385 | 65.1% | 0.0127 | 0.0172 |
+| 404 | maximum | 158,970,508 | 58,400,538 | 63.3% | 0.0285 | 0.0759 |
 
-| Distribution | Slowest plan | Import | Restart to healthy |
-|---|---:|---:|---:|
-| Skewed, original 65888fb | 1.503 | 59.47 | 57.27 |
-| Skewed, saved plans | 0.362 | 0.77 | 0.94 |
-| Wide, saved plans | 0.054 | 1.23 | 1.06 |
+Maximum uses 300 deployments, 20 teams, 100 packages, 600 advisories
+and 180 days. These are sample outcomes. SharedTargets.test_coalescing
+checks the decision directly when two deployments have different oldest
+fixes and only one slot. API volume used 3,000 releases and 180,000
+open exposures. The plan took 0.108 s, export 0.021 s and import 0.417 s.
+The 50-way mixed request test peaked at 0.043 s on the candidate.
+The kill test replayed 299 acknowledged mixed writes after a 0.439 s
+restart. The upgrade test matched six response bodies byte for byte,
+including a refusal, through restart and reimport. Chromium observed
+25 same-origin requests and no external resources.
 
-The release index shares each version's advisory mask and minimum future
-base risk across deployments. Only continuing exposures need individual
-overdue adjustments. Replay validates completeness using the intersection
-of all later advisory masks. A release or publication invalidates that
-package's cached eligibility.
+On world_1 seed 101 both frozen Stage 1 and Stage 2 default policies
+passed audit at loss 43,847,805 (peaks 0.0149 s and 0.0182 s). On
+seed 11 the Stage 1 export after 30 steps continued in Stage 2 after
+replay_last, passed audit and finished at loss 47,424,472 (peak 0.088 s).

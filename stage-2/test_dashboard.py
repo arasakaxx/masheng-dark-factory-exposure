@@ -25,7 +25,16 @@ def check(page):
     expect(rows.locator(':scope > div')).to_have_count(0)
     call('/releases',release('1'),'f',expect=201)
     install()
-    for i in range(53):
+    call('/advisories',dict(ADV,ecosystem='heron',advisory_id='Z.:_-00'),'f',expect=201)
+    test('dashboard-refresh').click()
+    expect(test('exposure-a/Z.:_-00-state')).to_have_text('open')
+    before = len(requests)
+    select.select_option('plain')
+    expect(rows.locator(':scope > div')).to_have_count(0)
+    select.select_option('')
+    expect(rows.locator(':scope > div')).to_have_count(1)
+    assert before == len(requests)
+    for i in range(1,53):
         call('/advisories',dict(ADV,ecosystem='heron',advisory_id=f'Z.:_-{i:02}'),'f',expect=201)
     day = 2**53+7
     call('/advisories/Z.:_-00/exploited',dict(day=day),'f')
@@ -53,6 +62,17 @@ def check(page):
     expect(error).to_be_visible()
     expect(rows).to_be_hidden()
     expect(test('summary-risk')).to_be_hidden()
+    assert rows.locator(':scope > div').count() == 0
+    assert test('summary-day').text_content() == ''
+    reset()
+    call('/releases',release('1!2.post1'),'f',expect=201)
+    install(v='1!2.post1')
+    call('/advisories',dict(ADV,ecosystem='heron',advisory_id='A.:-_',
+                            ranges=[dict(introduced=None,fixed=None)],day=day),'f',expect=201)
+    token.fill('o')
+    token.press('Enter')
+    expect(test('exposure-a/A.:-_-version')).to_have_text('1!2.post1')
+    expect(test('exposure-a/A.:-_-due')).to_have_text(str(day+7))
     assert all(url.startswith(origin+'/') for url in requests)
     print('dashboard ok',len(requests),'same-origin requests')
 

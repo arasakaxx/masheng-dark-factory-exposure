@@ -62,3 +62,34 @@ class Replay(unittest.TestCase):
             for bad in [[], [upgrade,upgrade], [dict(upgrade,version='1.9.0')]]:
                 with self.assertRaises(ValueError):
                     restore(prefix+record(plan+[bad]))
+
+
+class SharedTargets(unittest.TestCase):
+    def test_coalescing(self):
+        from fleet import Fleet
+        from test_api import RESET, ADV
+        fleet = Fleet(RESET)
+
+        def send(op, body, ident=None):
+            status, _ = fleet.transition(op, ident, dict(body,day=0),False,'feed')
+            self.assertLess(status,300)
+
+        for v in '1234':
+            send('releases',dict(ecosystem='heron',package='z',version=v))
+        for d,v in zip('ab','12'):
+            send('scans',dict(packages=[dict(ecosystem='heron',package='z',version=v)]),d)
+        send('advisories',dict(ADV,ecosystem='heron'))
+        send('advisories',dict(ADV,ecosystem='heron',advisory_id='B',severity=80,
+                               ranges=[dict(introduced='2',fixed='3')]))
+        send('yanks',dict(ecosystem='heron',package='z',version='4.0'))
+
+        def plan(slots,starting):
+            return [(u['deployment_id'],u['version']) for u in fleet.plan(0,slots,starting)]
+
+        self.assertEqual(plan(0,False),[])
+        self.assertEqual(plan(1,True),[('a','2')])
+        self.assertEqual(plan(1,False),[('a','3'),('b','3')])
+        self.assertEqual(plan(2,True),[('a','2'),('b','3')])
+        self.assertEqual(plan(2,False),[('a','3'),('b','3')])
+        fleet.freezes['b'] = [(1,3),(3,7)]
+        self.assertEqual(fleet.gap('b',0),10)
