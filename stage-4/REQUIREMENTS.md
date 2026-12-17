@@ -1,4 +1,4 @@
-# Exposure Stage 3 verification ledger
+# Exposure Stage 4 verification ledger
 
 Run the commands in RUN.md on a disposable instance. Names below refer to
 `test_api.API.test_*` unless qualified. Replay.test_saved_plan in test_policy checks restoration without invoking the planner and rejects inconsistent saved upgrades. The policy checks use
@@ -311,3 +311,120 @@ benchmark load.
 | 505 | staggered | 253859861 | 50610115 | 80.1% | 0.1698 | 0.1318 |
 
 All twelve runs passed audit with the same losses as the previous revision.
+
+## Stage 4 verification
+
+The preceding ledgers and measurements document the inherited contracts
+and historical runs. Stage 4 supersedes the old scan time rule, fixed
+deadline and immutable historical view. The new tests below refer to
+`test_stage4.Revisions.test_*`. The earlier suite retains its assertions
+except that `test_policy.Boundaries.test_nested_upgrade` expects the extra
+schema 4 marker after schema 3. Kill tests use the Stage 4 container name.
+
+| ID | Check |
+|---|---|
+| S4-R1 | Run the inherited API, policy, solver, stage2, stage3 and browser tests. Run volume, parallel, crash and the isolated harness. |
+| S4-R2 | validation and dashboard verify the API and unchanged browser controls. |
+| S4-R3 | validation and amend check permissions, missing fields, nulls, range grammar, key order and stale writes. Explicit null fails validation. |
+| S4-R4 | amend and validation exercise partial and same-value revisions, replay and time. |
+| S4-R5 | validation and upgrade check both nullable dates and current records. |
+| S4-R6 | amend and model close and withdraw, compare earlier dates and scan again. |
+| S4-R7 | validation checks withdrawal before duplicate flag and before publication, after stale time and replay. |
+| S4-R8 | validation checks since types and bounds. Duplicate flag precedes before_publication. |
+| S4-R9 | late and model compare effective and discovery dates, flags, counts and weights. |
+| S4-R10 | model orders by effective date then acceptance sequence before and after import. |
+| S4-R11 | model checks the latest effective scan after every scan. |
+| S4-R12 | amend and model apply revisions in order, ending coverage at withdrawal. |
+| S4-R13 | model, risk and amend cover overlapping revisions, splits, same-day closures and reopening. Stage3 history checks graph roots. |
+| S4-R14 | late crosses all deadline thresholds. Model recalculates risk and deadline for every day. |
+| S4-R15 | late reads the same past date before and after a late report. |
+| S4-R16 | partial checks the libz sample. amend covers expansion and shrinkage in four ecosystems, late and risk cover thresholds and same-day scans. |
+| S4-R17 | scan_order checks later release publication and same-day order. late accepts 14 and rejects 15 days back. Release membership uses current published releases. |
+| S4-R18 | late moves opening from 10 to 6 with due day 96. Model and crash cover split histories. |
+| S4-R19 | model checks returned scan day and packages. Stage3 history checks settings and roots. |
+| S4-R20 | risk and model check the current pair after multiple scans. |
+| S4-R21 | validation checks query bounds, ASCII digits, visibility and required as_of. |
+| S4-R22 | model compares complete exposure and summary records at all 253 cutoffs. |
+| S4-R23 | late checks day 6 received at 20 and exploitation since 24 learned at 30. Model repeats after restore. |
+| S4-R24 | volume pages the complete 180,000-row prior view and measures summary and memory. |
+| S4-R25 | risk covers teams, ops, scanner, feed and malformed intervals and IDs. |
+| S4-R26 | risk checks visibility before keyed processing, missing advisories, overlaps and byte-equivalent JSON results. |
+| S4-R27 | risk and model check inclusive expiry, maximum until and persistence across closures. |
+| S4-R28 | risk checks accepted exploited counts, zero weight and subsequent overdue multiplier. |
+| S4-R29 | risk leaves a slot empty when all fixes are accepted. Parallel reimports a same-day plan. |
+| S4-R30 | partial checks a partially installed plan. risk replans without scans. The interrupted quarter exercises failed attempts. |
+| S4-R31 | upgrade and the Stage 3 quarter switch verify history and continued operation. Earlier migration tests cover schema 1 and 2. |
+| S4-R32 | upgrade compares raw status and bytes for 11 keyed calls, including refusals, after import, SIGKILL and reimport. |
+| S4-R33 | upgrade checks both floors and reset. Schema 1 and 2 imports use their high day for both floors. |
+| S4-R34 | model, parallel and inherited transfer and nested_upgrade verify restoration and invalid documents. |
+| S4-R35 | risk, compiled solver tests and starting quarters check the weight order and exclusion of accepted pairs. |
+| S4-R36 | Paired audits check both strategies. Default combines criticality, likelihood, overdue exposure days, compatible moves, joint slot savings and newer equivalent targets. |
+| S4-R37 | Quarter and regression tables below. |
+| S4-R38 | crash, parallel and volume exercise durable acknowledgments, concurrent callers and full fleet operations. |
+| S4-R39 | model independently sorts all effective moments after cutting the stream at receipt time and compares every date pair twice. |
+| S4-R40 | RUN.md, Docker build, health, frozen diffs, file modes, clean status and isolated harness. |
+
+### Stage 4 capacity and recovery
+
+With 2 CPUs and 3 GiB, 300 deployments of 30 packages, 3,000 releases,
+600 advisories and days 0–179, planning 1,000 moves took 0.2422 s.
+Late scan, amendment, acceptance and withdrawal took 0.0025, 0.0018,
+0.0020 and 0.0036 s. Day 178 changed from 180,000 to 179,400 exposures.
+The maximum 500-row page took 0.0089 s with current knowledge and
+0.0060 s with knowledge at 178. Summaries took 0.0260 and 0.0285 s.
+Export took 0.0151 s, import 0.6721 s and recovery 0.892 s. Docker
+reported 104.2 MiB after import. The 50 simultaneous requests peaked
+at 0.0449 s. The separate crash test replayed 225 acknowledgments,
+recovered in 0.522 s and compared all five days and knowledge cutoffs.
+Chromium observed 36 same-origin requests and no external traffic.
+
+### Paired quarterly audits
+
+From the challenge test directory run the loop below. Each row uses the
+same generated quarter for both policies. The peak includes the audit.
+A separate command per service keeps the largest runs bounded.
+
+```python
+import world_4 as w
+for seed, profile in [(101,'standard'),(202,'standard'),(303,'standard'),
+                      (404,'shared'),(505,'staggered'),(606,'interrupted'),(707,'standard')]:
+    size = w.largest(profile) if seed == 707 else {}
+    for port in (18081,18080):
+        client = w.Http(f'http://127.0.0.1:{port}')
+        game = w.World(w.make_quarter(seed,profile=profile,**size),client,4)
+        game.play()
+        w.audit(game)
+        client.close()
+        print(seed,port,game.result.loss,client.slowest)
+```
+
+| Seed | Profile | Starting loss | Default loss | Reduction | Starting peak (s) | Default peak (s) |
+|---|---|---:|---:|---:|---:|---:|
+| 101 | standard | 220210916 | 107368919 | 51.2% | 0.2527 | 0.0938 |
+| 202 | standard | 238451058 | 123702162 | 48.1% | 0.1035 | 0.0978 |
+| 303 | standard | 157646535 | 86201585 | 45.3% | 0.1497 | 0.1869 |
+| 404 | shared | 481832035 | 187455116 | 61.1% | 0.2656 | 0.1039 |
+| 505 | staggered | 263056341 | 70934741 | 73.0% | 0.0767 | 0.1338 |
+| 606 | interrupted | 455346325 | 246776010 | 45.8% | 0.1589 | 0.1401 |
+| 707 | largest standard | 859485351 | 374107752 | 56.5% | 0.4509 | 0.3573 |
+
+### Regression against the frozen Stage 3 default
+
+The same client loop with the indicated world module and stage argument,
+seed 101, default sizes and ports 18082 and 18080 gave identical losses.
+All six plays passed audit.
+
+| World | Stage 3 loss | Stage 4 loss | Stage 3 peak (s) | Stage 4 peak (s) |
+|---|---:|---:|---:|---:|
+| 1 | 43847805 | 43847805 | 0.1045 | 0.0585 |
+| 2 | 26421096 | 26421096 | 0.0627 | 0.0900 |
+| 3 | 94665813 | 94665813 | 0.1043 | 0.1372 |
+
+On the shared Stage 3 quarter with seed 11, switching services after
+30 steps, replaying the last operation and completing the quarter passed
+audit with loss 129540218 and a Stage 4 peak of 0.352 s. Each of the three
+version-specific upgrade tests passed separately against its predecessor.
+The combined run passed 39 tests with those three tests skipped. The two
+compiled solver checks passed in the offline image. On the starting
+instance 17 protocol and history checks passed with seven environment-
+specific checks skipped.
